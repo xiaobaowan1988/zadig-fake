@@ -6,7 +6,7 @@ docker build -t <仓库>/zadig-console:<tag> .
 docker push ...
 # 改 deploy/zadig-console.yaml 里的镜像和 Secret，然后
 kubectl apply -f deploy/zadig-console.yaml
-kubectl apply -f deploy/buildkitd.yaml     # 构建镜像用的独立 buildkitd（要特权，只在集群内部暴露）
+kubectl apply -f deploy/buildkitd.yaml     # 构建镜像用的独立 rootless buildkitd（不要特权，要求内核支持用户命名空间；只在集群内部暴露）
 ```
 
 - 登录用的是 Zadig 现有账号：前端/BFF 直接读 Zadig 的 `user` MySQL 库（`user`、`user_login` 表，bcrypt 校验），

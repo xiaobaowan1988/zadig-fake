@@ -27,7 +27,7 @@ S3_ENDPOINT=minio:9000 S3_AK=... S3_SK=... S3_BUCKET=zlite go run ./cmd/zlite
 环境：创建/删除(`isDelete`)/详情/变量/服务增删/YAML 导出/扩缩容/改镜像/Pod/重启/事件/ConfigMap·Secret·Ingress·PVC/睡眠唤醒(+定时)/调试容器/终端 WebSocket/Pod 日志/变更记录。
 工作流：CRUD/视图/运行预设/运行(参数+各 job 输入)/任务详情·列表/取消/重试/备注/日志。
 - job 类型：`zadig-build`、`zadig-deploy`（运行时指定镜像，或 `fromjob` 用上游构建产出的镜像）、`freestyle`、`notification`（企业微信/钉钉/飞书机器人/通用 webhook）
-- 构建：脚本在集群里的 Job 跑；缓存走对象存储（预签名 URL，镜像里只要 curl）；`docker_build_step` 用 BuildKit 构建并推送到所选镜像仓库：连接**独立部署的 buildkitd**（`BUILDKIT_ADDR`，清单见 `deploy/buildkitd.yaml`），构建 Pod 只带一个拷出 `buildctl` 的初始化容器（`BUILDKIT_IMAGE`），不需要特权也不需要 docker；支持工作目录、Dockerfile 路径、build-arg、platform；**镜像层缓存放在 MinIO/S3**（`type=s3,mode=max`，key 按 项目/服务/组件），buildkitd 重启也不丢
+- 构建：脚本在集群里的 Job 跑；缓存走对象存储（预签名 URL，镜像里只要 curl）；`docker_build_step` 用 BuildKit 构建并推送到所选镜像仓库：连接**独立部署的 rootless buildkitd**（不是 privileged）（`BUILDKIT_ADDR`，清单见 `deploy/buildkitd.yaml`），构建 Pod 只带一个拷出 `buildctl` 的初始化容器（`BUILDKIT_IMAGE`），不需要特权也不需要 docker；支持工作目录、Dockerfile 路径、build-arg、platform；**镜像层缓存放在 MinIO/S3**（`type=s3,mode=max`，key 按 项目/服务/组件），buildkitd 重启也不丢
 - 代码源：`/openapi/codehosts`（github/gitlab/gitee/gitea/通用 git，token 或用户名密码，通过环境变量注入，不进脚本）；仓库按 `codehost_name`+命名空间+仓库名解析，支持分支/Tag/Commit/PR（拉取 PR ref 并合并）
 - 阶段：并行/串行、人工执行（`manual_exec`，`/manual-exec`）、原生审批（`/task/approve`，需要人数、超时、拒绝）
 - 并发上限、取消、超时、重启后恢复
