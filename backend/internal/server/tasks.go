@@ -26,7 +26,7 @@ const (
 
 func isFinal(st string) bool {
 	switch st {
-	case stPassed, stFailed, stCancelled, stTimeout, stSkipped:
+	case stPassed, stFailed, stCancelled, stTimeout, stSkipped, stReject:
 		return true
 	}
 	return false
@@ -56,6 +56,7 @@ type TaskStage struct {
 	EndTime    int64      `json:"end_time"`
 	Parallel   bool       `json:"parallel"`
 	ManualExec any        `json:"manual_exec"`
+	Approval   any        `json:"approval"`
 	Jobs       []*TaskJob `json:"jobs"`
 	Error      string     `json:"error"`
 }
@@ -189,9 +190,7 @@ func (s *Server) routesTasks(r *httpx.Router) {
 		}
 		return c.Success()
 	})
-	r.POST(wf+"/task/approve", func(c *httpx.Ctx) error {
-		return httpx.BadRequest("approval is not supported by zadig-lite")
-	})
+	s.routesGates(r)
 	r.GET(wf+"/:name/tasks", func(c *httpx.Ctx) error {
 		w, err := s.workflowInProject(c, c.Param("name"))
 		if err != nil {

@@ -43,6 +43,7 @@ func (s *Server) createTask(user string, req RunRequest, restart bool) (*Task, e
 	for si, st := range snap.stages() {
 		ts := &TaskStage{Name: jstr(st, "name"), Jobs: []*TaskJob{}}
 		ts.Parallel, _ = st["parallel"].(bool)
+		ts.ManualExec, ts.Approval = st["manual_exec"], st["approval"]
 		for ji, j := range jobsOf(st) {
 			name := fmt.Sprintf("job-%d-%d-0-%s", si, ji, jstr(j, "name"))
 			tj := &TaskJob{Name: name, Key: jstr(j, "name"), DisplayName: jstr(j, "name"), OriginName: jstr(j, "name"), Type: jstr(j, "type"), Spec: map[string]any{"repos": []any{}, "image": "", "package": "", "service_name": "", "service_module": "", "envs": []any{}},
@@ -504,6 +505,11 @@ func (s *Server) runTask(ctx context.Context, wf string, id int64, snap Workflow
 			final = stCancelled
 			break
 		}
+		if gs, msg := s.waitGates(ctx, tc, si, st); gs != "" {
+			s.updateTask(wf, id, func(t *Task) { t.Stages[si].Status, t.Stages[si].Error, t.Stages[si].EndTime = gs, msg, now() })
+			final = gs
+			break
+		}
 		s.updateTask(wf, id, func(t *Task) { t.Stages[si].Status, t.Stages[si].StartTime = stRunning, now() })
 		stageStatus := s.runStage(ctx, tc, si, st)
 		s.updateTask(wf, id, func(t *Task) { t.Stages[si].Status, t.Stages[si].EndTime = stageStatus, now() })
@@ -530,7 +536,7 @@ func (s *Server) finishTask(wf string, id int64, status string) {
 					j.Status, j.EndTime = stCancelled, now()
 				}
 			}
-			if st.Status == stRunning {
+			if st.Status == stRunning || st.Status == stWaitApprove || st.Status == stPause {
 				st.Status, st.EndTime = status, now()
 			}
 		}
@@ -666,7 +672,7 @@ func (s *Server) recoverTasks() {
 						j.Status, j.Error, j.EndTime = stFailed, "interrupted by server restart", now()
 					}
 				}
-				if st.Status == stRunning {
+				if st.Status == stRunning || st.Status == stWaitApprove || st.Status == stPause {
 					st.Status, st.EndTime = stFailed, now()
 				}
 			}
