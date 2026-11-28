@@ -2,6 +2,7 @@ import { Alert, Checkbox, Collapse, Input, Select, Space, Switch, Tag, Typograph
 import type { PresetJob, Registry } from "../api/types";
 import { BUILD, DEPLOY, deployCandidates, deployFromJob, registryValue, type BuildSvc, type JobState } from "../lib/jobInputs";
 import RepoRefInput from "./RepoRefInput";
+import { jobTypeLabel } from "../lib/jobTypes";
 
 interface Props {
   jobs: PresetJob[]
@@ -11,7 +12,7 @@ interface Props {
   registries?: Registry[]
 }
 
-const typeLabel = (t: string) => (t === BUILD ? "构建" : t === DEPLOY ? "部署" : t);
+const typeLabel = jobTypeLabel;
 
 export default function JobInputsForm({ jobs, states, onChange, registries = [] }: Props) {
   const update = (name: string, st: JobState) => onChange({ ...states, [name]: st });

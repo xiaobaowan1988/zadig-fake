@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { EnvBrief, EnvDetail, Registry, RunRequest, ServicePods, Workflow, WorkflowDetail, WorkflowPreset, WorkflowTask } from "./types";
+import type { BuildBrief, CfgType, EnvBrief, EnvCfgBrief, EnvCfgDetail, EnvDetail, Kv, KubeEvent, Registry, ReleaseBrief, RunRequest, ServiceBrief, ServicePods, Workflow, WorkflowDetailFull, WorkflowPreset, WorkflowTask, WorkflowView } from "./types";
 
 const q = (projectKey: string, extra = "") => `?projectKey=${encodeURIComponent(projectKey)}${extra}`;
 const prod = (production: boolean) => (production ? "/production" : "");
@@ -61,7 +61,7 @@ export const useWorkflows = (p: string) =>
   useQuery({ queryKey: ["workflows", p], queryFn: () => api<{ workflows: Workflow[] }>(`/workflows${q(p)}`) });
 
 export const useWorkflowDetail = (p: string, name: string) =>
-  useQuery({ queryKey: ["wf-detail", p, name], queryFn: () => api<WorkflowDetail>(`/workflows/custom/${name}/detail${q(p)}`), staleTime: 60_000 });
+  useQuery({ queryKey: ["wf-detail", p, name], queryFn: () => api<WorkflowDetailFull>(`/workflows/custom/${name}/detail${q(p)}`), staleTime: 60_000, enabled: !!name });
 
 export const useWorkflowTasks = (p: string, name: string, pageSize = 20, refetch = 5000) =>
   useQuery({
@@ -77,6 +77,15 @@ export const useWorkflowPreset = (p: string, name: string, enabled: boolean) =>
     enabled,
     staleTime: 0,
     gcTime: 0, // 预设含运行时默认值，每次打开都重新拉取
+  });
+
+export interface Cluster { cluster_id: string; name: string; production: boolean; local?: boolean; status?: string }
+/** GET /openapi/system/cluster；响应是否为数组未核实，兼容 {clusters} */
+export const useClusters = (p: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["clusters", p],
+    queryFn: async () => { const r = await api<Cluster[] | { clusters?: Cluster[] }>(`/system/cluster?projectName=${encodeURIComponent(p)}`); return Array.isArray(r) ? r : r.clusters ?? []; },
+    enabled, staleTime: 60_000, retry: false,
   });
 
 export const useRegistries = (p: string, enabled: boolean) =>
@@ -95,3 +104,117 @@ export function useRunWorkflow(p: string) {
     onSuccess: (_d, req) => qc.invalidateQueries({ queryKey: ["tasks", p, req.workflow_key] }),
   });
 }
+
+/* ---------------- 环境：管理类写操作（成功后刷新环境相关数据） ---------------- */
+function useEnvWrite<T>(p: string, fn: (v: T) => Promise<unknown>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => { for (const k of ["envs", "env", "pods", "cfgs"]) qc.invalidateQueries({ queryKey: [k, p] }); },
+  });
+}
+export const useUpdateGlobalVars = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; vars: Kv[] }) =>
+    api(`/environments${prod(v.production)}/${v.env}/variable${q(p)}`, { method: "PUT", json: { global_variables: v.vars } }));
+/** 改镜像仓库 / 别名（PUT /environments/:name，body: registry_id、env_name） */
+export const useUpdateEnvInfo = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; registryId?: string; alias?: string }) =>
+    api(`/environments${prod(v.production)}/${v.env}${q(p)}`, { method: "PUT", json: { registry_id: v.registryId, env_name: v.alias } }));
+export function useDeleteEnv(p: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { env: string; production: boolean }) => api(`/environments${prod(v.production)}/${v.env}${q(p)}`, { method: "DELETE", json: {} }),
+    // 环境已不存在：只刷新列表，不刷新它的详情（否则会再请求一次得到 404）
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["envs", p] }); },
+  });
+}
+export const useCreateEnv = (p: string) =>
+  useEnvWrite(p, (v: { production: boolean; env: string; alias?: string; clusterId: string; namespace: string; registryId: string; services: string[]; vars: Kv[] }) =>
+    api(`/environments${prod(v.production)}${q(p)}`, {
+      method: "POST",
+      json: { production: v.production, project_key: p, env_key: v.env, env_name: v.alias, cluster_id: v.clusterId, namespace: v.namespace, registry_id: v.registryId, global_variables: v.vars, services: v.services.map((s) => ({ service_name: s })) },
+    }));
+export const useAddEnvServices = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production?: boolean; services: string[] }) =>
+    api(`/environments${prod(!!v.production)}/service/yaml${q(p)}`, { method: "POST", json: { env_key: v.env, service_list: v.services.map((s) => ({ service_name: s })) } }));
+export const useDeleteEnvServices = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production?: boolean; services: string[]; keepResource: boolean }) =>
+    api(`/environments${prod(!!v.production)}/service/yaml${q(p)}`, { method: "DELETE", json: { env_key: v.env, service_names: v.services, not_delete_resource: v.keepResource } }));
+export const useUpdateServiceVars = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; service: string; vars: Kv[] }) =>
+    api(`/environments${prod(v.production)}/${v.env}/services${q(p)}`, { method: "PUT", json: { service_list: [{ service_name: v.service, variable_kvs: v.vars }] } }));
+export const useShareEnv = (p: string) =>
+  useEnvWrite(p, (v: { env: string; enable: boolean }) => api(`/environments/${v.env}/share/enable${q(p)}`, { method: v.enable ? "POST" : "DELETE", json: {} }));
+
+export const useServiceCatalog = (p: string, enabled = true) =>
+  useQuery({ queryKey: ["catalog", p], queryFn: () => api<ServiceBrief[]>(`/service/yaml/services${q(p)}`), enabled, staleTime: 30_000 });
+
+/* ---------------- 环境配置 ---------------- */
+export const useEnvCfgs = (p: string, env: string, production: boolean, type?: CfgType, enabled = true) =>
+  useQuery({
+    queryKey: ["cfgs", p, env, production, type ?? "all"],
+    queryFn: () => api<EnvCfgBrief[]>(`/environments${prod(production)}/${env}/envcfgs${q(p, type ? `&type=${type}` : "")}`),
+    enabled,
+  });
+export const fetchEnvCfg = (p: string, env: string, production: boolean, type: CfgType, name: string) =>
+  api<EnvCfgDetail>(`/environments${prod(production)}/${env}/envcfg/${encodeURIComponent(name)}${q(p, `&type=${type}`)}`);
+export const useCreateEnvCfg = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; type: CfgType; name: string; yaml: string }) =>
+    api(`/environments${prod(v.production)}/${v.env}/envcfgs${q(p)}`, { method: "POST", json: { name: v.name, common_env_cfg_type: v.type, yaml_data: v.yaml, product_name: p, env_key: v.env } }));
+export const useDeleteEnvCfg = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; type: CfgType; name: string }) =>
+    api(`/environments${prod(v.production)}/${v.env}/envcfg/${encodeURIComponent(v.name)}${q(p, `&type=${v.type}`)}`, { method: "DELETE", json: {} }));
+
+/* ---------------- 服务详情：事件 / YAML ---------------- */
+export const useKubeEvents = (p: string, env: string, production: boolean, type: string, name: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["events", p, env, production, type, name],
+    queryFn: () => api<KubeEvent[]>(`/environments/kube/events${q(p, `&envName=${env}&type=${type}&name=${encodeURIComponent(name)}&production=${production}`)}`),
+    enabled,
+  });
+/** 导出服务 YAML；响应结构未核实，兼容字符串和 {yaml|yaml_data|data} */
+export async function fetchServiceYaml(p: string, env: string, production: boolean, service: string): Promise<string> {
+  const r = await api<unknown>(`/environments${prod(production)}/service/yaml${q(p, `&envName=${env}&serviceName=${service}&production=${production}`)}`);
+  if (typeof r === "string") return r;
+  const o = r as Record<string, unknown>;
+  const v = o.yaml ?? o.yaml_data ?? o.data;
+  return typeof v === "string" ? v : JSON.stringify(r, null, 2);
+}
+
+/* ---------------- 其他页面：服务 / 构建 / 版本 ---------------- */
+export const useBuilds = (p: string) => useQuery({ queryKey: ["builds", p], queryFn: () => api<{ total: number; builds: BuildBrief[] }>(`/build${q(p, "&pageNum=1&pageSize=100")}`) });
+export const useReleases = (p: string) => useQuery({ queryKey: ["releases", p], queryFn: () => api<{ total: number; list: ReleaseBrief[] }>(`/delivery/releases${q(p, "&pageNum=1&pageSize=100")}`) });
+
+/* ---------------- 工作流：视图 / 增删改 ---------------- */
+export const useWorkflowViews = (p: string) => useQuery({ queryKey: ["views", p], queryFn: () => api<WorkflowView[]>(`/workflows/view${q(p)}`).then((v) => v ?? []) });
+
+function useWorkflowWrite<T>(p: string, fn: (v: T) => Promise<unknown>, after?: (v: T) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (_d, v) => {
+      for (const k of ["workflows", "views"]) qc.invalidateQueries({ queryKey: [k, p] });
+      after?.(v);
+    },
+  });
+}
+/** 保存工作流：请求体是内部 WorkflowV4 模型（name/display_name/project/stages…），不是 OpenAPI 详情的字段名 */
+export interface SaveWorkflow { key: string; displayName: string; description: string; params: unknown[]; stages: unknown[]; isNew: boolean }
+export function useSaveWorkflow(p: string) {
+  const qc = useQueryClient();
+  return useWorkflowWrite(p, (v: SaveWorkflow) =>
+    api(v.isNew ? `/workflows/custom${q(p)}` : `/workflows/custom/${v.key}${q(p)}`, {
+      method: v.isNew ? "POST" : "PUT",
+      json: { name: v.key, display_name: v.displayName, project: p, description: v.description, params: v.params, stages: v.stages },
+    }), (v) => qc.invalidateQueries({ queryKey: ["wf-detail", p, v.key] }));
+}
+export const useDeleteWorkflow = (p: string) =>
+  useWorkflowWrite(p, (key: string) => api(`/workflows/custom${q(p, `&workflowKey=${encodeURIComponent(key)}`)}`, { method: "DELETE", json: {} }));
+export const useSaveView = (p: string) =>
+  useWorkflowWrite(p, (v: { name: string; isNew: boolean; workflows: { workflow_key: string; workflow_name: string }[] }) =>
+    api(v.isNew ? `/workflows/view` : `/workflows/view/${encodeURIComponent(v.name)}${q(p)}`, {
+      method: v.isNew ? "POST" : "PUT",
+      json: { name: v.name, project_key: p, workflow_list: v.workflows.map((w) => ({ workflow_key: w.workflow_key, workflow_name: w.workflow_name, workflow_type: "custom", enabled: true })) },
+    }));
+export const useDeleteView = (p: string) =>
+  useWorkflowWrite(p, (name: string) => api(`/workflows/view/${encodeURIComponent(name)}${q(p)}`, { method: "DELETE", json: {} }));

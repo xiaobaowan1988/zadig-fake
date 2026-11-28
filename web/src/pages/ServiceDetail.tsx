@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Button, Input, Modal, Table, Tooltip, message } from "antd";
 import { DownOutlined, EditOutlined, ExportOutlined, CloudDownloadOutlined, LinkOutlined, ReloadOutlined, CodeOutlined, FileTextOutlined } from "@ant-design/icons";
-import { useRestartPod, useRestartService, useScale, useServicePods, useUpdateImage } from "../api/hooks";
+import { fetchServiceYaml, useRestartPod, useRestartService, useScale, useServicePods, useUpdateImage } from "../api/hooks";
 import type { PodInfo } from "../api/types";
 import { age } from "../lib/format";
+import { EnvCfgModal } from "../components/EnvModals";
+import { EventsModal, LogsDrawer, downloadText } from "../components/ServiceModals";
 
-const NA = "该功能暂未接入本控制台";
+const NO_EXEC = "进入容器调试需要交互式终端（WebSocket），OpenAPI 未提供该接口";
+const NO_DEBUG = "调试容器（Ephemeral Container）OpenAPI 未提供对应接口";
 
 interface Workload { name: string; type: string; pods: PodInfo[] }
 
@@ -18,6 +21,9 @@ export default function ServiceDetail({ project }: { project: string }) {
   const pods = useServicePods(project, env, service, production);
   const scale = useScale(project), restartSvc = useRestartService(project), restartPod = useRestartPod(project), updImg = useUpdateImage(project);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set()); // 默认全部展开，用户手动收起的记在这里
+  const [events, setEvents] = useState<{ type: string; name: string } | null>(null);
+  const [logs, setLogs] = useState<{ pod: string; container: string } | null>(null);
+  const [cfgOpen, setCfgOpen] = useState(false);
   const [edit, setEdit] = useState<{ w: Workload; container: string; image: string } | null>(null);
 
   const workloads = useMemo<Workload[]>(() => {
@@ -43,9 +49,9 @@ export default function ServiceDetail({ project }: { project: string }) {
 
       <div className="zd-sec">基本操作</div>
       <div className="zd-ops">
-        {[[<ExportOutlined key="a" />, "配置管理"], [<CloudDownloadOutlined key="b" />, "Yaml 导出"], [<LinkOutlined key="c" />, "服务管理"]].map(([i, t]) => (
-          <Tooltip key={t as string} title={NA}><Button disabled icon={i}>{t}</Button></Tooltip>
-        ))}
+        <Button icon={<ExportOutlined />} onClick={() => setCfgOpen(true)}>配置管理</Button>{" "}
+        <Button icon={<CloudDownloadOutlined />} onClick={() => fetchServiceYaml(project, env, production, service).then((y) => downloadText(`${service}.yaml`, y), (e) => message.error(String(e)))}>Yaml 导出</Button>{" "}
+        <Link to="/services"><Button icon={<LinkOutlined />}>服务管理</Button></Link>
       </div>
 
       <div className="zd-sec">服务实例<span className="spacer" />
@@ -57,7 +63,8 @@ export default function ServiceDetail({ project }: { project: string }) {
           onExpand: (open, w) => setCollapsed((c) => { const n = new Set(c); const k = `${w.type}/${w.name}`; open ? n.delete(k) : n.add(k); return n; }),
           expandIcon: ({ expanded, onExpand, record }) => <DownOutlined rotate={expanded ? 180 : 0} onClick={(e) => onExpand(record, e)} style={{ cursor: "pointer", color: "#909399" }} />,
           expandedRowRender: (w) => w.pods.map((p) => <PodBlock key={p.pod_name} pod={p} readonly={production}
-            onRestart={() => restartPod.mutate({ env, pod: p.pod_name, production }, ok(`已重启 ${p.pod_name}`))} />),
+            onRestart={() => restartPod.mutate({ env, pod: p.pod_name, production }, ok(`已重启 ${p.pod_name}`))}
+            onEvents={() => setEvents({ type: "Pod", name: p.pod_name })} onLogs={(container) => setLogs({ pod: p.pod_name, container })} />),
           columnTitle: "详情", columnWidth: 90,
         }}
         columns={[
@@ -76,9 +83,13 @@ export default function ServiceDetail({ project }: { project: string }) {
           { title: "操作", width: 260, render: () => (
             <><Button disabled={production} loading={restartSvc.isPending} style={{ marginRight: 8 }}
               onClick={() => restartSvc.mutate({ env, service, production }, ok(`已重启 ${service}`))}>重启实例</Button>
-              <Tooltip title={NA}><Button disabled>查看事件</Button></Tooltip></>) },
+              <Button onClick={() => setEvents({ type: workloads[0]?.type ?? "Deployment", name: service })}>查看事件</Button></>) },
           Table.EXPAND_COLUMN,
         ]} />
+
+      <EventsModal project={project} env={env} production={production} type={events?.type ?? ""} name={events?.name ?? ""} open={!!events} onClose={() => setEvents(null)} />
+      <LogsDrawer project={project} env={env} pod={logs?.pod ?? ""} container={logs?.container ?? ""} open={!!logs} onClose={() => setLogs(null)} />
+      <EnvCfgModal project={project} env={env} production={production} open={cfgOpen} onClose={() => setCfgOpen(false)} type="ConfigMap" />
 
       <Modal title={`更新镜像：${edit?.container ?? ""}`} open={!!edit} onCancel={() => setEdit(null)} okText="更新" confirmLoading={updImg.isPending}
         onOk={() => edit && updImg.mutate({ env, service, workload: edit.w.name, workloadType: edit.w.type, container: edit.container, image: edit.image.trim() },
@@ -90,16 +101,16 @@ export default function ServiceDetail({ project }: { project: string }) {
   );
 }
 
-function PodBlock({ pod, readonly, onRestart }: { pod: PodInfo; readonly: boolean; onRestart: () => void }) {
+function PodBlock({ pod, readonly, onRestart, onEvents, onLogs }: { pod: PodInfo; readonly: boolean; onRestart: () => void; onEvents: () => void; onLogs: (container: string) => void }) {
   return (
     <>
       <div className="zd-pod">
         <div><div>实例名称: {pod.pod_name}</div><div>实例 IP: {pod.ip}</div><div>健康探测: {pod.pod_ready && pod.containers_ready ? "ready" : "not ready"}</div></div>
         <div><div>运行时长: {age(pod.create_time)}</div><div>状态: {pod.status}</div></div>
         <div className="act">
-          <Tooltip title="调试容器暂未接入"><Button disabled>启动调试容器</Button></Tooltip>
+          <Tooltip title={NO_DEBUG}><span><Button disabled>启动调试容器</Button></span></Tooltip>
           <Button disabled={readonly} onClick={onRestart}>重启</Button>
-          <Tooltip title={NA}><Button disabled>查看事件</Button></Tooltip>
+          <Button onClick={onEvents}>查看事件</Button>
         </div>
       </div>
       {pod.containers.map((c, i) => (
@@ -107,8 +118,8 @@ function PodBlock({ pod, readonly, onRestart }: { pod: PodInfo; readonly: boolea
           <div><div>容器名称: {c.name}</div><div>当前镜像: {pod.images[i]?.split("/").pop()}</div></div>
           <div><div>状态: {pod.pod_ready ? "running" : "waiting"}</div></div>
           <div className="act">
-            <Tooltip title={NA}><Button disabled icon={<CodeOutlined />}>调试</Button></Tooltip>
-            <Tooltip title={NA}><Button disabled icon={<FileTextOutlined />}>实时日志</Button></Tooltip>
+            <Tooltip title={NO_EXEC}><span><Button disabled icon={<CodeOutlined />}>调试</Button></span></Tooltip>
+            <Button icon={<FileTextOutlined />} onClick={() => onLogs(c.name)}>实时日志</Button>
           </div>
         </div>
       ))}

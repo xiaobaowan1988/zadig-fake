@@ -5,12 +5,13 @@ export interface EnvBrief {
   production: boolean; registry_id: string; status: string; update_by: string; update_time: number
 }
 export interface Container { name: string; type?: string; image: string; image_name?: string }
-export interface EnvService { service_name: string; revision: number; deploy_strategy?: string; containers: Container[]; status: string; type: string }
+export interface Kv { key: string; value: string; type?: string; related_services?: string[]; options?: string[]; desc?: string }
+export interface EnvService { service_name: string; revision: number; deploy_strategy?: string; containers: Container[]; variable_kvs?: Kv[]; status: string; type: string }
 /** GET /openapi/environments/:name */
 export interface EnvDetail {
   project_key: string; env_key: string; env_name?: string; update_by: string; update_time: number
   cluster_id: string; namespace: string; registry_id: string; status: string
-  global_variables: { key: string; value: string }[]; services: EnvService[]
+  global_variables: Kv[]; services: EnvService[]; shared?: boolean
 }
 export interface PodInfo {
   pod_name: string; status: string; pod_ready: boolean; containers_ready: boolean; create_time: number; ip: string
@@ -22,7 +23,7 @@ export interface ServicePods { service_name: string; pods: PodInfo[] }
 /** GET /openapi/workflows */
 export interface Workflow { workflow_key: string; workflow_name: string; update_by: string; update_time: number; type: string }
 /** GET /openapi/workflows/custom/:name/detail（只用到阶段名） */
-export interface WorkflowDetail { workflow_key: string; workflow_name: string; description?: string; stages?: { name: string }[] }
+export interface WorkflowDetail { workflow_key: string; workflow_name: string; description?: string; stages?: { name: string; jobs?: unknown[] }[] }
 /** GET /openapi/workflows/custom/:name/tasks */
 export interface WorkflowTask {
   workflow_key: string; task_id: number; task_creator: string
@@ -62,3 +63,23 @@ export interface JobInput { job_name: string; job_type: string; parameters: unkn
 
 // GET /openapi/system/registry/project
 export interface Registry { registry_id: string; address: string; provider: string; region: string; namespace: string; is_default: boolean }
+
+/** 环境配置：Ingress / ConfigMap / Secret / PVC（config.CommonEnvCfgType） */
+export type CfgType = "Ingress" | "ConfigMap" | "Secret" | "PVC";
+export interface EnvCfgBrief { name: string; env_name: string; project_name: string; common_env_cfg_type: CfgType; update_by?: string; update_time?: number }
+export interface EnvCfgDetail { name: string; common_env_cfg_type: CfgType; yaml_data?: string; update_by?: string; update_time?: number }
+/** GET /openapi/environments/kube/events */
+export interface KubeEvent { reason?: string; message?: string; first_seen?: number; last_seen?: number; count?: number; type?: string }
+/** GET /openapi/service/yaml/services */
+export interface ServiceBrief { service_name: string; source: string; type: string; containers: { name: string; image: string; image_name: string }[] }
+/** GET /openapi/build */
+export interface BuildBrief { name: string; project_key: string; source: string; update_by: string; update_time: number; target_services: { service_name: string; service_module: string }[] }
+/** GET /openapi/delivery/releases */
+export interface ReleaseBrief { id: string; version_name: string; type: string; source: string; status: string; labels: string[]; description: string; created_by: string; create_time: number }
+/** GET /openapi/workflows/view */
+export interface WorkflowView { name: string; project_key: string; update_time: number; update_by: string; workflows: { workflow_key: string; workflow_type: string }[] }
+/** 工作流编辑：阶段与 job（Job 的 spec 因类型而异，按 JSON 编辑） */
+export interface EditJob { name: string; type: string; spec: unknown; [k: string]: unknown }
+export interface EditStage { name: string; parallel?: boolean; jobs: EditJob[] }
+export interface EditParam { name: string; description?: string; type: string; value?: string; choice_option?: string[] }
+export interface WorkflowDetailFull extends WorkflowDetail { project_key?: string; params?: EditParam[]; stages?: EditStage[] }

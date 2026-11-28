@@ -1,23 +1,23 @@
 import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Input, Tooltip } from "antd";
+import { Input } from "antd";
 import { CloseOutlined, AppstoreOutlined, ApartmentOutlined, CodeOutlined, ExperimentOutlined, ScanOutlined, SettingOutlined, TagsOutlined, BuildOutlined } from "@ant-design/icons";
 import EnvPage from "./pages/EnvPage";
 import ServiceDetail from "./pages/ServiceDetail";
 import WorkflowList from "./pages/WorkflowList";
 import WorkflowTasks from "./pages/WorkflowTasks";
+import { BuildsPage, ServicesPage, VersionsPage } from "./pages/ListPages";
+import { CodeScanPage, TestingPage } from "./pages/QualityPages";
+import WorkflowEditor from "./pages/WorkflowEditor";
 
 const read = () => { try { return localStorage.getItem("projectKey") ?? "demo"; } catch { return "demo"; } };
-
-/** 未接入的标签页：保持与 Zadig 一致的导航结构，但置灰并说明 */
-const Disabled = ({ icon, label }: { icon: React.ReactNode; label: string }) => (
-  <Tooltip title="本控制台暂未接入"><span className="zd-disabled">{icon}{label}</span></Tooltip>
-);
 
 export default function App() {
   const [project, setProject] = useState(read);
   const { pathname } = useLocation();
-  const inWorkflow = pathname.startsWith("/workflows");
+  const tab = ["workflows", "services", "builds", "testing", "codescan", "versions"].find((t) => pathname.startsWith(`/${t}`)) ?? "envs";
+  const inWorkflow = tab === "workflows";
+  const TAB_LABEL: Record<string, string> = { envs: "环境", workflows: "工作流", services: "服务", builds: "构建", testing: "测试", codescan: "代码扫描", versions: "版本管理" };
   const onProject = (v: string) => { setProject(v); try { localStorage.setItem("projectKey", v); } catch { /* ignore */ } };
   const crumbs = pathname.startsWith("/envs") ? pathname.split("/").filter(Boolean).slice(1).filter((x) => x !== "services") : pathname.split("/").filter(Boolean).slice(1);
 
@@ -32,17 +32,13 @@ export default function App() {
         <div className="zd-top">
           <span>项目</span><span className="sep">&gt;</span>
           <Input size="small" value={project} onChange={(e) => onProject(e.target.value)} style={{ width: 160 }} />
-          <span className="sep">&gt;</span><span className={crumbs.length ? "" : "cur"}>{inWorkflow ? "工作流" : "环境"}</span>
+          <span className="sep">&gt;</span><span className={crumbs.length ? "" : "cur"}>{TAB_LABEL[tab]}</span>
           {crumbs.map((c, i) => (<span key={c} style={{ display: "contents" }}><span className="sep">&gt;</span><span className={i === crumbs.length - 1 ? "cur" : ""}>{c}</span></span>))}
         </div>
         <nav className="zd-nav">
-          <Link to="/workflows" className={inWorkflow ? "active" : ""}><ApartmentOutlined />工作流</Link>
-          <Link to="/envs" className={inWorkflow ? "" : "active"}><CodeOutlined />环境</Link>
-          <Disabled icon={<AppstoreOutlined />} label="服务" />
-          <Disabled icon={<BuildOutlined />} label="构建" />
-          <Disabled icon={<ExperimentOutlined />} label="测试" />
-          <Disabled icon={<ScanOutlined />} label="代码扫描" />
-          <Disabled icon={<TagsOutlined />} label="版本管理" />
+          {([["workflows", "工作流", <ApartmentOutlined />], ["envs", "环境", <CodeOutlined />], ["services", "服务", <AppstoreOutlined />], ["builds", "构建", <BuildOutlined />],
+            ["testing", "测试", <ExperimentOutlined />], ["codescan", "代码扫描", <ScanOutlined />], ["versions", "版本管理", <TagsOutlined />]] as [string, string, React.ReactNode][]).map(([k, label, icon]) => (
+            <Link key={k} to={`/${k}`} className={tab === k ? "active" : ""}>{icon}{label}</Link>))}
           <span className="spacer" id="zd-nav-extra" />
         </nav>
         <main className="zd-content">
@@ -52,7 +48,14 @@ export default function App() {
             <Route path="/envs/:name" element={<EnvPage project={project} />} />
             <Route path="/envs/:name/services/:service" element={<ServiceDetail project={project} />} />
             <Route path="/workflows" element={<WorkflowList project={project} />} />
+            <Route path="/workflows/new" element={<WorkflowEditor project={project} />} />
+            <Route path="/workflows/:name/edit" element={<WorkflowEditor project={project} />} />
             <Route path="/workflows/:name" element={<WorkflowTasks project={project} />} />
+            <Route path="/services" element={<ServicesPage project={project} />} />
+            <Route path="/builds" element={<BuildsPage project={project} />} />
+            <Route path="/testing" element={<TestingPage project={project} />} />
+            <Route path="/codescan" element={<CodeScanPage project={project} />} />
+            <Route path="/versions" element={<VersionsPage project={project} />} />
           </Routes>
         </main>
       </div>
