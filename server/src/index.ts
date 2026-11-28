@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from "express";
+import { WebSocket, WebSocketServer } from "ws";
 import { mockHandle } from "./mock.js";
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -16,14 +17,32 @@ const GET_ONLY = [
 const isAllowed = (method: string, path: string) => ALLOW.test(path) || (method === "GET" && GET_ONLY.some((r) => r.test(path)));
 const LOG_SSE = /^\/logs\/sse\/pods\/([^/]+)\/containers\/([^/]+)$/;
 
+/**
+ * 内部接口：OpenAPI 没有的功能（睡眠/唤醒、变更记录、调试容器）。这些是 Zadig 自己的前端使用的 /api/aslan/... 接口，
+ * 网关对 API Token 和登录 Token 一视同仁，所以同一个 Token 可以调用。
+ * 它们不属于对外承诺的 OpenAPI，字段和路径可能随版本变化。同样只放行精确匹配的几个路径。
+ * 客户端用 /api/_internal/<路径> 访问，BFF 转成 <Zadig>/api/<路径>。
+ */
+const ENV = "[\\w-]+";
+const INTERNAL: [string, RegExp][] = [
+  ["POST", new RegExp(`^/aslan/environment/environments/${ENV}/sleep$`)],
+  ["GET", new RegExp(`^/aslan/environment/environments/${ENV}/sleep/cron$`)],
+  ["PUT", new RegExp(`^/aslan/environment/environments/${ENV}/sleep/cron$`)],
+  ["GET", /^\/aslan\/environment\/operations$/],
+  ["POST", new RegExp(`^/aslan/environment/kube/${ENV}/pods/[\\w.-]+/debugcontainer$`)],
+];
+const isInternalAllowed = (method: string, path: string) => INTERNAL.some(([m, r]) => m === method && r.test(path));
+
 const app = express();
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, mode: MOCK ? "mock" : "proxy" }));
 
 app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
-  const path = "/" + (req.params as Record<string, string>)[0];
-  if (!isAllowed(req.method, path)) return res.status(403).json({ message: "path not allowed" });
+  const raw = "/" + (req.params as Record<string, string>)[0];
+  const internal = raw.startsWith("/_internal/");
+  const path = internal ? raw.slice("/_internal".length) : raw;
+  if (!(internal ? isInternalAllowed(req.method, path) : isAllowed(req.method, path))) return res.status(403).json({ message: "path not allowed" });
 
   if (MOCK && LOG_SSE.test(path)) {
     const [, pod, container] = LOG_SSE.exec(path)!;
@@ -44,9 +63,10 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 30_000); // 只限制等待响应头；日志流建立后不再限制
-  req.on("close", () => ac.abort());
+  // 客户端中途断开（如关闭日志流）时中止上游请求。注意不能用 req 的 close：Node 里请求体读完它就会触发，会误杀所有带 body 的请求
+  res.on("close", () => { if (!res.writableFinished) ac.abort(); });
   try {
-    const upstream = await fetch(`${BASE}/openapi${path}${qs}`, {
+    const upstream = await fetch(`${BASE}${internal ? "/api" : "/openapi"}${path}${qs}`, {
       method: req.method,
       headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
       body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),
@@ -69,4 +89,65 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   }
 });
 
-app.listen(PORT, () => console.log(`BFF on :${PORT} (${MOCK ? "mock mode" : "proxy → " + BASE})`));
+const server = app.listen(PORT, () => console.log(`BFF on :${PORT} (${MOCK ? "mock mode" : "proxy → " + BASE})`));
+
+/**
+ * 容器终端：浏览器 ↔ BFF ↔ Zadig 的 WebSocket（/api/podexec/...）。
+ * Zadig 的终端协议是 JSON 文本帧：{operation: "stdin"|"resize"|"stdout", data, rows, cols}。
+ * BFF 用 Token 去连上游，所以 Token 不会到浏览器；参数严格校验后才拼进上游路径。
+ */
+const wss = new WebSocketServer({ noServer: true });
+const SAFE = /^[\w.-]+$/;
+server.on("upgrade", (req, socket, head) => {
+  const url = new URL(req.url ?? "", "http://x");
+  if (url.pathname !== "/api/_ws/exec") return socket.destroy();
+  const q = (k: string) => url.searchParams.get(k) ?? "";
+  const [project, env, pod, container] = ["project", "env", "pod", "container"].map(q);
+  if (![project, env, pod, container].every((v) => SAFE.test(v))) { socket.write("HTTP/1.1 400 Bad Request\r\n\r\n"); return socket.destroy(); }
+  const production = q("production") === "true";
+  const cols = String(parseInt(q("cols")) || 80), rows = String(parseInt(q("rows")) || 24);
+  wss.handleUpgrade(req, socket, head, (client) => (MOCK ? mockShell(client, pod, container) : pipeExec(client, { project, env, pod, container, production, cols, rows })));
+});
+
+function pipeExec(client: WebSocket, a: { project: string; env: string; pod: string; container: string; production: boolean; cols: string; rows: string }) {
+  const base = BASE.replace(/^http/, "ws");
+  const upstream = new WebSocket(`${base}/api/podexec${a.production ? "/production" : ""}/${a.project}/${a.pod}/${a.container}/podExec/${a.env}?projectName=${a.project}&cols=${a.cols}&rows=${a.rows}`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+  });
+  const pending: string[] = [];
+  client.on("message", (d) => (upstream.readyState === WebSocket.OPEN ? upstream.send(d.toString()) : pending.push(d.toString())));
+  upstream.on("open", () => pending.splice(0).forEach((m) => upstream.send(m)));
+  upstream.on("message", (d) => client.readyState === WebSocket.OPEN && client.send(d.toString()));
+  upstream.on("close", () => client.close());
+  upstream.on("error", (e) => { if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ operation: "stdout", data: `\r\n[BFF] 连接 Zadig 失败：${e.message}\r\n` })); client.close(); });
+  client.on("close", () => upstream.close());
+}
+
+/** mock 模式下的假终端，行为足够演示：echo / ls / pwd / whoami / env / exit */
+function mockShell(ws: WebSocket, pod: string, container: string) {
+  const out = (data: string) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ operation: "stdout", data }));
+  const prompt = () => out(`/ # `);
+  let line = "";
+  out(`[mock] connected to ${pod}/${container}\r\n`); prompt();
+  ws.on("message", (raw) => {
+    let m: { operation?: string; data?: string };
+    try { m = JSON.parse(raw.toString()); } catch { return; }
+    if (m.operation !== "stdin" || typeof m.data !== "string") return;
+    for (const ch of m.data) {
+      if (ch === "\r") {
+        out("\r\n");
+        const [cmd, ...args] = line.trim().split(/\s+/);
+        line = "";
+        if (cmd === "exit") { out("logout\r\n"); return void ws.close(); }
+        if (cmd === "echo") out(args.join(" ") + "\r\n");
+        else if (cmd === "ls") out("bin  etc  home  usr  var\r\n");
+        else if (cmd === "pwd") out("/\r\n");
+        else if (cmd === "whoami") out("root\r\n");
+        else if (cmd === "env") out(`HOSTNAME=${pod}\r\nPATH=/usr/local/bin:/usr/bin\r\n`);
+        else if (cmd) out(`sh: ${cmd}: not found\r\n`);
+        prompt();
+      } else if (ch === "\x7f") { if (line) { line = line.slice(0, -1); out("\b \b"); } }
+      else if (ch >= " ") { line += ch; out(ch); }
+    }
+  });
+}

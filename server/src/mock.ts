@@ -6,7 +6,9 @@ const hoursAgo = (h: number) => nowSec() - h * 3600;
 interface Kv { key: string; value: string; type: string; related_services?: string[] }
 interface MockSvc { service_name: string; revision: number; deploy_strategy: string; containers: { name: string; type: string; image: string }[]; status: string; type: string; replicas: number; variable_kvs: Kv[] }
 interface MockCfg { name: string; common_env_cfg_type: string; yaml_data: string; update_by: string; update_time: number }
-interface MockEnv { brief: Record<string, unknown> & { env_key: string; production: boolean }; services: MockSvc[]; vars: Kv[]; cfgs: MockCfg[]; shared: boolean }
+interface SleepCron { sleep_cron_enable: boolean; sleep_cron: string; awake_cron_enable: boolean; awake_cron: string }
+interface OpLog { id: string; username: string; product_name: string; method: string; function: string; scene: string; targets: string[]; name: string; status: number; created_at: number }
+interface MockEnv { sleepCron: SleepCron; brief: Record<string, unknown> & { env_key: string; production: boolean }; services: MockSvc[]; vars: Kv[]; cfgs: MockCfg[]; shared: boolean }
 
 const svc = (name: string, image: string, replicas = 1, status = "Running", extra: { name: string; image: string }[] = []): MockSvc => ({
   service_name: name, revision: 1, deploy_strategy: "default", status, type: "k8s", replicas,
@@ -15,6 +17,7 @@ const svc = (name: string, image: string, replicas = 1, status = "Running", extr
 });
 const mkEnv = (env_key: string, production: boolean, services: MockSvc[], status = "Running"): MockEnv => ({
   brief: { env_key, envName: "", cluster_id: production ? "prod-cluster" : "本地集群", namespace: `demo-env-${env_key}`, production, registry_id: "reg-1", status, update_by: "admin", update_time: hoursAgo(30) },
+  sleepCron: { sleep_cron_enable: false, sleep_cron: "0 22 * * *", awake_cron_enable: false, awake_cron: "0 8 * * *" },
   services, vars: [{ key: "REGION", value: "cn", type: "string", related_services: [] }], shared: false,
   cfgs: [{ name: `${env_key}-config`, common_env_cfg_type: "ConfigMap", yaml_data: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + env_key + "-config\ndata:\n  key: value\n", update_by: "admin", update_time: hoursAgo(20) }],
 });
@@ -28,11 +31,17 @@ const catalog = ["service1", "service2", "service3", "service4"].map((n) => ({
   service_name: n, source: "spock", type: "k8s", containers: [{ name: n, image: `registry.example.com/demo/${n}:latest`, image_name: n }],
 }));
 const findEnv = (name: string, production: boolean) => envs.find((e) => e.brief.env_key === name && e.brief.production === production);
+const debugPods = new Set<string>(); // 已启动调试容器的 Pod
+const opLogs: OpLog[] = [];
+const logOp = (env: string, function_: string, method: string, username = "admin") =>
+  opLogs.unshift({ id: String(opLogs.length + 1), username, product_name: "demo", method, function: function_, scene: "环境", targets: [env], name: env, status: 200, created_at: nowSec() });
+logOp("dev", "环境", "更新"); logOp("dev", "环境-服务镜像", "更新", "alice"); logOp("dev", "环境", "新建", "admin");
 const podsOf = (s: MockSvc, production: boolean) =>
   Array.from({ length: s.replicas }, (_, i) => ({
     pod_name: `${s.service_name}-85556b94c4-${production ? "p" : "d"}${i}x${s.service_name.length}k`, status: s.status === "Running" ? "Running" : "Pending",
     pod_ready: s.status === "Running", containers_ready: s.status === "Running", create_time: hoursAgo(96), ip: `10.200.15.${10 + i}`,
-    images: s.containers.map((c) => c.image), containers: s.containers.map((c) => ({ name: c.name })),
+    images: [...s.containers.map((c) => c.image), ...(debugPods.has(`${s.service_name}-85556b94c4-${production ? "p" : "d"}${i}x${s.service_name.length}k`) ? ["zadig-debug:v0.1.0"] : [])],
+    containers: [...s.containers.map((c) => ({ name: c.name })), ...(debugPods.has(`${s.service_name}-85556b94c4-${production ? "p" : "d"}${i}x${s.service_name.length}k`) ? [{ name: "zadig-debug" }] : [])],
     workload_name: s.service_name, workload_type: "Deployment",
   }));
 const envBody = (e: MockEnv) => ({
@@ -126,6 +135,33 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
   }
   if (method === "GET" && path === "/service/yaml/services") return ok(catalog);
   let m: RegExpExecArray | null;
+
+  /* ---------- 内部接口（OpenAPI 没有；/api/_internal/... 转发到 Zadig 的 /api/...） ---------- */
+  if ((m = /^\/aslan\/environment\/environments\/([\w-]+)\/sleep$/.exec(path)) && method === "POST") {
+    const e = findEnv(m[1], query.production === "true");
+    if (!e) return nf("env not found");
+    const sleeping = query.action === "enable";
+    if (query.action !== "enable" && query.action !== "disable") return bad("action can't be empty!");
+    e.brief.status = sleeping ? "Sleeping" : "Running"; for (const s of e.services) s.status = sleeping ? "Unstable" : "Running";
+    logOp(m[1], "环境", sleeping ? "睡眠" : "唤醒"); return ok({});
+  }
+  if ((m = /^\/aslan\/environment\/environments\/([\w-]+)\/sleep\/cron$/.exec(path))) {
+    const e = findEnv(m[1], query.production === "true");
+    if (!e) return nf("env not found");
+    if (method === "GET") return ok(e.sleepCron);
+    if (method === "PUT") { e.sleepCron = { ...e.sleepCron, ...body }; logOp(m[1], "环境", "更新定时睡眠与唤醒"); return ok({}); }
+  }
+  if (method === "GET" && path === "/aslan/environment/operations") {
+    if (!query.projectName) return bad("projectName can't be nil");
+    const list = opLogs.filter((l) => !query.envName || l.targets.includes(String(query.envName)));
+    const page = Number(query.page ?? 1), size = Number(query.pageSize ?? 50);
+    return ok({ operation_logs: list.slice((page - 1) * size, page * size), total: list.length });
+  }
+  if (method === "POST" && (m = /^\/aslan\/environment\/kube\/([\w-]+)\/pods\/([\w.-]+)\/debugcontainer$/.exec(path))) {
+    if (!query.projectName) return bad("projectName can't be nil");
+    debugPods.add(m[2]); logOp(m[1], "环境", "启动调试容器"); return ok({});
+  }
+
   if (method === "GET" && (m = /^\/quality\/testing\/([^/]+)$/.exec(path))) return m[1] === "unit-test" ? ok({ name: "unit-test", project_key: "demo", desc: "单元测试", repos: [{ repo_name: "api", branch: "main" }], update_by: "admin", update_time: hoursAgo(50) }) : nf("test not found");
   if (method === "GET" && (m = /^\/quality\/testing\/([^/]+)\/task\/(\d+)$/.exec(path))) return ok({ test_name: m[1], task_id: Number(m[2]), status: "passed", test_result: { total: 120, success: 118, failure: 2 }, start_time: hoursAgo(5), end_time: hoursAgo(4.9) });
   if (method === "GET" && (m = /^\/quality\/codescan\/([^/]+)\/task\/(\d+)$/.exec(path))) return ok({ scan_name: m[1], task_id: Number(m[2]), status: "passed", issues: 3, start_time: hoursAgo(8), end_time: hoursAgo(7.9) });

@@ -218,3 +218,40 @@ export const useSaveView = (p: string) =>
     }));
 export const useDeleteView = (p: string) =>
   useWorkflowWrite(p, (name: string) => api(`/workflows/view/${encodeURIComponent(name)}${q(p)}`, { method: "DELETE", json: {} }));
+
+/* ---------------- 内部接口（OpenAPI 没有）：睡眠/唤醒、变更记录、调试容器 ----------------
+ * 走 BFF 的 /api/_internal/...，对应 Zadig 自己前端用的 /api/aslan/...；参数名是 projectName（不是 projectKey）。
+ * 它们不属于对外承诺的 OpenAPI，路径和字段可能随 Zadig 版本变化。 */
+const iq = (p: string, extra = "") => `?projectName=${encodeURIComponent(p)}${extra}`;
+const ENVAPI = "/_internal/aslan/environment";
+
+/** action=enable 表示睡眠，disable 表示唤醒（见服务端 EnvSleep） */
+export const useEnvSleep = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; sleep: boolean }) =>
+    api(`${ENVAPI}/environments/${v.env}/sleep${iq(p, `&action=${v.sleep ? "enable" : "disable"}&production=${v.production}`)}`, { method: "POST", json: {} }));
+
+export interface SleepCron { sleep_cron_enable: boolean; sleep_cron: string; awake_cron_enable: boolean; awake_cron: string }
+export const useSleepCron = (p: string, env: string, production: boolean, enabled: boolean) =>
+  useQuery({ queryKey: ["sleep-cron", p, env, production], queryFn: () => api<SleepCron>(`${ENVAPI}/environments/${env}/sleep/cron${iq(p, `&production=${production}`)}`), enabled, retry: false });
+export function useSaveSleepCron(p: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { env: string; production: boolean; cron: SleepCron }) => api(`${ENVAPI}/environments/${v.env}/sleep/cron${iq(p, `&production=${v.production}`)}`, { method: "PUT", json: v.cron }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["sleep-cron", p] }),
+  });
+}
+
+/** GET /api/aslan/environment/operations → {operation_logs, total}（models.OperationLog） */
+export interface OperationLog { id?: string; username: string; method: string; function: string; name: string; status: number; created_at: number }
+export const useOperationLogs = (p: string, env: string, production: boolean, page: number, enabled: boolean) =>
+  useQuery({
+    queryKey: ["oplogs", p, env, production, page],
+    queryFn: () => api<{ operation_logs: OperationLog[]; total: number }>(`${ENVAPI}/operations${iq(p, `&envName=${env}&production=${production}&page=${page}&pageSize=20`)}`),
+    enabled,
+  });
+
+/** 启动调试容器（Ephemeral Container，容器名 zadig-debug）；成功后刷新 Pod 列表 */
+export const DEBUG_CONTAINER = "zadig-debug";
+export const useStartDebug = (p: string) =>
+  useEnvWrite(p, (v: { env: string; production: boolean; pod: string; targetContainer: string }) =>
+    api(`${ENVAPI}/kube/${v.env}/pods/${v.pod}/debugcontainer${iq(p, `&production=${v.production}&targetContainer=${encodeURIComponent(v.targetContainer)}`)}`, { method: "POST", json: {} }));

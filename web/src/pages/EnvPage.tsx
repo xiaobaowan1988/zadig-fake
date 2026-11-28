@@ -7,6 +7,7 @@ import type { CfgType, EnvService } from "../api/types";
 import { ENV_STATUS, fmtTime } from "../lib/format";
 import { CreateEnvModal, EnvCfgModal, GlobalVarsModal, ManageServicesModal, RegistryModal } from "../components/EnvModals";
 import ResourceView from "../components/ResourceView";
+import { OperationLogDrawer, SleepModal } from "../components/EnvExtraModals";
 
 const CFG_TYPES: CfgType[] = ["Ingress", "ConfigMap", "Secret", "PVC"];
 
@@ -18,7 +19,7 @@ export default function EnvPage({ project }: { project: string }) {
   const regs = useRegistries(project, true);
   const [kw, setKw] = useState("");
   const [view, setView] = useState<"service" | "resource">("service");
-  const [modal, setModal] = useState<null | { k: "vars" } | { k: "registry" } | { k: "manage"; mode: "add" | "update" | "delete"; svc?: string } | { k: "cfg"; type: CfgType } | { k: "create"; production: boolean }>(null);
+  const [modal, setModal] = useState<null | { k: "vars" } | { k: "registry" } | { k: "manage"; mode: "add" | "update" | "delete"; svc?: string } | { k: "cfg"; type: CfgType } | { k: "create"; production: boolean } | { k: "sleep" } | { k: "oplog" }>(null);
   const restart = useRestartService(project), del = useDeleteEnv(project), share = useShareEnv(project);
 
   const list = envs.data ?? [];
@@ -67,7 +68,7 @@ export default function EnvPage({ project }: { project: string }) {
         <div className="zd-info">
           <div className="row"><span className="label">K8s 集群</span>{detail.data?.cluster_id ?? "-"}</div>
           <div className="row"><span className="label">更新时间</span>{fmtTime(detail.data?.update_time, "YYYY-MM-DD HH:mm")}
-            <span style={{ flex: 1 }} /><Tooltip title="变更记录使用内部接口，OpenAPI 未提供"><FileTextOutlined style={{ color: "#c0c4cc", fontSize: 18 }} /></Tooltip></div>
+            <span style={{ flex: 1 }} /><Tooltip title="变更记录"><FileTextOutlined style={{ color: "#0066ff", fontSize: 18, cursor: "pointer" }} onClick={() => setModal({ k: "oplog" })} /></Tooltip></div>
           <div className="row"><span className="label">K8s 命名空间</span>{detail.data?.namespace ?? "-"}</div>
           <div className="row"><span className="label">环境状态</span>{stText}{stKind === "warn" && <Tag color="orange" style={{ marginLeft: 8 }}>{running}/{total}</Tag>}{shared && <Tag color="purple" style={{ marginLeft: 8 }}>自测模式</Tag>}</div>
           <div className="row"><span className="label">镜像仓库</span>{reg ? `${reg.address}/${reg.namespace}` : detail.data?.registry_id ?? "-"}{" "}
@@ -79,9 +80,9 @@ export default function EnvPage({ project }: { project: string }) {
             <Dropdown trigger={["click"]} menu={{ items: CFG_TYPES.map((t) => ({ key: t, label: t })), onClick: ({ key }) => setModal({ k: "cfg", type: key as CfgType }) }}><Button>环境配置 <DownOutlined /></Button></Dropdown>
             <Dropdown trigger={["click"]} menu={{ items: [
               { key: "share", label: shared ? "关闭自测模式" : "开启自测模式", disabled: production },
-              { key: "sleep", label: <Tooltip title="OpenAPI 未提供睡眠与唤醒接口">睡眠与唤醒</Tooltip>, disabled: true },
+              { key: "sleep", label: "睡眠与唤醒" },
               { key: "del", label: "删除环境", danger: true }],
-              onClick: ({ key }) => key === "del" ? confirmDelete()
+              onClick: ({ key }) => key === "del" ? confirmDelete() : key === "sleep" ? setModal({ k: "sleep" })
                 : key === "share" && share.mutate({ env: cur!.env_key, enable: !shared }, { onSuccess: () => message.success(shared ? "已关闭自测模式" : "已开启自测模式"), onError: (e) => message.error(String(e)) }) }}>
               <Button>更多 <DownOutlined /></Button></Dropdown>
           </div>
@@ -116,6 +117,8 @@ export default function EnvPage({ project }: { project: string }) {
       <ManageServicesModal {...common} open={modal?.k === "manage"} mode={modal?.k === "manage" ? modal.mode : "add"} detail={detail.data} presetService={modal?.k === "manage" ? modal.svc : undefined} />
       <EnvCfgModal {...common} open={modal?.k === "cfg"} type={modal?.k === "cfg" ? modal.type : "ConfigMap"} />
       <CreateEnvModal project={project} production={modal?.k === "create" && modal.production} open={modal?.k === "create"} onClose={() => setModal(null)} onCreated={(n) => nav(`/envs/${n}`)} />
+      <SleepModal {...common} open={modal?.k === "sleep"} sleeping={detail.data?.status === "Sleeping"} />
+      <OperationLogDrawer {...common} open={modal?.k === "oplog"} />
     </>
   );
 }

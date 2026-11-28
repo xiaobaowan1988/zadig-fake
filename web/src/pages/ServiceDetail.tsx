@@ -1,15 +1,15 @@
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Alert, Button, Input, Modal, Table, Tooltip, message } from "antd";
+import { Alert, Button, Input, Modal, Table, Tag, Tooltip, message } from "antd";
 import { DownOutlined, EditOutlined, ExportOutlined, CloudDownloadOutlined, LinkOutlined, ReloadOutlined, CodeOutlined, FileTextOutlined } from "@ant-design/icons";
-import { fetchServiceYaml, useRestartPod, useRestartService, useScale, useServicePods, useUpdateImage } from "../api/hooks";
+import { DEBUG_CONTAINER, fetchServiceYaml, useStartDebug, useRestartPod, useRestartService, useScale, useServicePods, useUpdateImage } from "../api/hooks";
 import type { PodInfo } from "../api/types";
 import { age } from "../lib/format";
 import { EnvCfgModal } from "../components/EnvModals";
 import { EventsModal, LogsDrawer, downloadText } from "../components/ServiceModals";
+import TerminalModal from "../components/Terminal";
 
-const NO_EXEC = "进入容器调试需要交互式终端（WebSocket），OpenAPI 未提供该接口";
-const NO_DEBUG = "调试容器（Ephemeral Container）OpenAPI 未提供对应接口";
+
 
 interface Workload { name: string; type: string; pods: PodInfo[] }
 
@@ -19,6 +19,9 @@ export default function ServiceDetail({ project }: { project: string }) {
   const [sp] = useSearchParams();
   const production = sp.get("prod") === "1"; // 生产服务只读（文档：查看生产服务时只允许做读操作）
   const pods = useServicePods(project, env, service, production);
+  const startDebug = useStartDebug(project);
+  const [debugStarted, setDebugStarted] = useState<Set<string>>(new Set()); // 本次已启动调试容器的 Pod：Pod 接口未必回显临时容器，这里本地补一行
+  const [term, setTerm] = useState<{ pod: string; container: string } | null>(null);
   const scale = useScale(project), restartSvc = useRestartService(project), restartPod = useRestartPod(project), updImg = useUpdateImage(project);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set()); // 默认全部展开，用户手动收起的记在这里
   const [events, setEvents] = useState<{ type: string; name: string } | null>(null);
@@ -64,7 +67,11 @@ export default function ServiceDetail({ project }: { project: string }) {
           expandIcon: ({ expanded, onExpand, record }) => <DownOutlined rotate={expanded ? 180 : 0} onClick={(e) => onExpand(record, e)} style={{ cursor: "pointer", color: "#909399" }} />,
           expandedRowRender: (w) => w.pods.map((p) => <PodBlock key={p.pod_name} pod={p} readonly={production}
             onRestart={() => restartPod.mutate({ env, pod: p.pod_name, production }, ok(`已重启 ${p.pod_name}`))}
-            onEvents={() => setEvents({ type: "Pod", name: p.pod_name })} onLogs={(container) => setLogs({ pod: p.pod_name, container })} />),
+            onEvents={() => setEvents({ type: "Pod", name: p.pod_name })} onLogs={(container) => setLogs({ pod: p.pod_name, container })}
+            onExec={(container) => setTerm({ pod: p.pod_name, container })}
+            onDebug={() => startDebug.mutate({ env, production, pod: p.pod_name, targetContainer: p.containers[p.containers.length - 1]?.name ?? "" },
+              { onSuccess: () => { setDebugStarted((d) => new Set(d).add(p.pod_name)); message.success("调试容器已启动，可在下方登录 zadig-debug"); }, onError: (e) => message.error(String(e)) })}
+            debugging={startDebug.isPending} debugStarted={debugStarted.has(p.pod_name)} />),
           columnTitle: "详情", columnWidth: 90,
         }}
         columns={[
@@ -89,6 +96,7 @@ export default function ServiceDetail({ project }: { project: string }) {
 
       <EventsModal project={project} env={env} production={production} type={events?.type ?? ""} name={events?.name ?? ""} open={!!events} onClose={() => setEvents(null)} />
       <LogsDrawer project={project} env={env} pod={logs?.pod ?? ""} container={logs?.container ?? ""} open={!!logs} onClose={() => setLogs(null)} />
+      <TerminalModal target={term ? { project, env, production, ...term } : null} onClose={() => setTerm(null)} />
       <EnvCfgModal project={project} env={env} production={production} open={cfgOpen} onClose={() => setCfgOpen(false)} type="ConfigMap" />
 
       <Modal title={`更新镜像：${edit?.container ?? ""}`} open={!!edit} onCancel={() => setEdit(null)} okText="更新" confirmLoading={updImg.isPending}
@@ -101,24 +109,27 @@ export default function ServiceDetail({ project }: { project: string }) {
   );
 }
 
-function PodBlock({ pod, readonly, onRestart, onEvents, onLogs }: { pod: PodInfo; readonly: boolean; onRestart: () => void; onEvents: () => void; onLogs: (container: string) => void }) {
+function PodBlock({ pod, readonly, onRestart, onEvents, onLogs, onExec, onDebug, debugging, debugStarted }: { pod: PodInfo; readonly: boolean; onRestart: () => void; onEvents: () => void; onLogs: (container: string) => void; onExec: (container: string) => void; onDebug: () => void; debugging: boolean; debugStarted: boolean }) {
+  const containers = [...pod.containers, ...(debugStarted && !pod.containers.some((c) => c.name === DEBUG_CONTAINER) ? [{ name: DEBUG_CONTAINER }] : [])];
+  const hasDebug = containers.some((c) => c.name === DEBUG_CONTAINER);
   return (
     <>
       <div className="zd-pod">
         <div><div>实例名称: {pod.pod_name}</div><div>实例 IP: {pod.ip}</div><div>健康探测: {pod.pod_ready && pod.containers_ready ? "ready" : "not ready"}</div></div>
         <div><div>运行时长: {age(pod.create_time)}</div><div>状态: {pod.status}</div></div>
         <div className="act">
-          <Tooltip title={NO_DEBUG}><span><Button disabled>启动调试容器</Button></span></Tooltip>
+          <Tooltip title={readonly ? "生产服务只读" : hasDebug ? "调试容器已启动" : "在 Pod 里启动 zadig-debug 调试容器（需要 K8s ≥ 1.23）"}>
+            <span><Button disabled={readonly || hasDebug} loading={debugging} onClick={onDebug}>启动调试容器 <Tag color="blue" style={{ marginInlineEnd: 0 }}>alpha</Tag></Button></span></Tooltip>
           <Button disabled={readonly} onClick={onRestart}>重启</Button>
           <Button onClick={onEvents}>查看事件</Button>
         </div>
       </div>
-      {pod.containers.map((c, i) => (
+      {containers.map((c, i) => (
         <div key={c.name} className="zd-pod ctr">
-          <div><div>容器名称: {c.name}</div><div>当前镜像: {pod.images[i]?.split("/").pop()}</div></div>
+          <div><div>容器名称: {c.name}</div><div>当前镜像: {(pod.images[i] ?? (c.name === DEBUG_CONTAINER ? "zadig-debug" : "")).split("/").pop()}</div></div>
           <div><div>状态: {pod.pod_ready ? "running" : "waiting"}</div></div>
           <div className="act">
-            <Tooltip title={NO_EXEC}><span><Button disabled icon={<CodeOutlined />}>调试</Button></span></Tooltip>
+            <Button icon={<CodeOutlined />} onClick={() => onExec(c.name)}>调试</Button>
             <Button icon={<FileTextOutlined />} onClick={() => onLogs(c.name)}>实时日志</Button>
           </div>
         </div>
