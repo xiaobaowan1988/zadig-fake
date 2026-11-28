@@ -16,8 +16,20 @@ type Step struct {
 	Err      error         `json:"-"`
 }
 
+// Finding 是一致性检查发现的一个具体问题，给自动修复用（比从错误文字里解析可靠得多）。
+type Finding struct {
+	Kind    string // leftover-namespace | stuck-task | env-namespace-missing
+	Project string
+	Target  string // 命名空间名，或 "<工作流>#<任务ID>"
+	Detail  string
+	// stuck-task 用
+	Workflow string
+	TaskID   int64
+}
+
 type Result struct {
-	Steps []Step
+	Steps    []Step
+	Findings []Finding
 }
 
 func (r *Result) Failed() *Step {

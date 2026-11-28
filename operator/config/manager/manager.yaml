@@ -31,6 +31,11 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, list, watch]
+  # 自动修复若要允许"删除没有环境记录的孤立 probe-* 命名空间"（remediation.allowOrphanNamespaceDelete），需要取消下面的注释。
+  # RBAC 没法按名字前缀限制，所以 operator 的代码里强制只删 ^probe-\d+$ 且年龄够大的命名空间；这条权限的影响面请自己评估。
+  # - apiGroups: [""]
+  #   resources: [namespaces]
+  #   verbs: [delete]
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [get, list, watch, create, update, patch]

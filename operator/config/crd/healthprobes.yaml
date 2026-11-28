@@ -51,4 +51,17 @@ spec:
                     project: { type: string }
                     stuckAfterSeconds: { type: integer }
                     leftoverAfterSeconds: { type: integer }
+                remediation:
+                  type: object
+                  description: "自动修复（只对 consistency 类的发现生效）。默认 dryRun：只记录本来会做什么。"
+                  properties:
+                    enabled: { type: boolean, default: false }
+                    dryRun: { type: boolean, default: true }
+                    actions: { type: array, items: { type: string, enum: [cleanupProbeResidue, cancelStuckTasks] } }
+                    allowOrphanNamespaceDelete: { type: boolean, default: false, description: "没有环境记录时是否允许直接删孤立的 probe-* 命名空间（需要 operator 有删除命名空间的权限）" }
+                    maxAttemptsPerIncident: { type: integer, default: 3, description: "超过就升级给人（Escalated）" }
+                    maxActionsPerHour: { type: integer, default: 6 }
+                    cooldownSeconds: { type: integer, default: 300 }
+                    minResidueAgeSeconds: { type: integer, default: 600 }
+                    escalateAfterSeconds: { type: integer, default: 300, description: "动手之后问题还在、又没有更多可做的事，等多久再升级给人（删命名空间本身需要时间）" }
             status: { type: object, x-kubernetes-preserve-unknown-fields: true }

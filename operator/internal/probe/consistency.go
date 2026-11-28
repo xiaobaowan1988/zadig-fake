@@ -48,6 +48,7 @@ func Consistency(ctx context.Context, zl *zlite.Client, kc kubernetes.Interface,
 			switch {
 			case err != nil:
 				bad = append(bad, fmt.Sprintf("environment %s: namespace %s is missing (%v)", e.Key, e.Namespace, shortErr(err)))
+				r.Findings = append(r.Findings, Finding{Kind: "env-namespace-missing", Project: sp.Project, Target: e.Namespace, Detail: e.Key})
 			case ns.DeletionTimestamp != nil:
 				bad = append(bad, fmt.Sprintf("environment %s: namespace %s is Terminating", e.Key, e.Namespace))
 			}
@@ -79,6 +80,7 @@ func Consistency(ctx context.Context, zl *zlite.Client, kc kubernetes.Interface,
 			for _, t := range ts.Tasks {
 				if (t.Status == "running" || t.Status == "queued") && t.Created > 0 && time.Since(time.Unix(t.Created, 0)) > sp.StuckAfter {
 					bad = append(bad, fmt.Sprintf("task %s#%d has been %s for %s", w.Name, t.ID, t.Status, time.Since(time.Unix(t.Created, 0)).Round(time.Minute)))
+					r.Findings = append(r.Findings, Finding{Kind: "stuck-task", Project: sp.Project, Target: fmt.Sprintf("%s#%d", w.Name, t.ID), Workflow: w.Name, TaskID: t.ID})
 				}
 			}
 		}
@@ -93,6 +95,7 @@ func Consistency(ctx context.Context, zl *zlite.Client, kc kubernetes.Interface,
 		for _, n := range nss.Items {
 			if strings.HasPrefix(n.Name, "probe-") && time.Since(n.CreationTimestamp.Time) > sp.LeftoverAfter {
 				bad = append(bad, fmt.Sprintf("namespace %s was left behind by a synthetic probe (%s old)", n.Name, time.Since(n.CreationTimestamp.Time).Round(time.Minute)))
+				r.Findings = append(r.Findings, Finding{Kind: "leftover-namespace", Project: sp.Project, Target: n.Name})
 			}
 		}
 		return joinIssues(bad)

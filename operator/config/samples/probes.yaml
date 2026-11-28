@@ -27,3 +27,8 @@ spec:
   failureThreshold: 2
   target: { url: "http://zadig-lite.zadig-console:25100", tokenSecretRef: { name: zlite-token } }
   consistency: { project: demo }
+  # 自动修复：默认关闭；打开后默认也是 dryRun（只记录本来会做什么）。先看一阵 dry-run 的记录，再把 dryRun 改成 false。
+  remediation:
+    enabled: false
+    dryRun: true
+    actions: [cleanupProbeResidue, cancelStuckTasks]
