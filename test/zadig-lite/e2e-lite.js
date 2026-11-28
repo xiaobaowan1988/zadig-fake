@@ -1,0 +1,28 @@
+const { chromium } = require("playwright");
+const B = "http://localhost:5173";
+(async () => {
+  const b = await chromium.launch(); const pg = await (await b.newContext({ viewport: { width: 1480, height: 1000 } })).newPage();
+  const errs = []; pg.on("pageerror", (e) => errs.push("PAGEERR " + e));
+  const bad = []; pg.on("response", (r) => { if (r.status() >= 500) bad.push(`${r.status()} ${r.url()}`); });
+  const ok = (c, m) => { if (!c) throw new Error("FAIL " + m); console.log("ok  " + m); };
+  const btn = (n, s = pg) => s.getByRole("button", { name: new RegExp(n.split("").join("\\s*")) });
+  const modal = () => pg.locator(".ant-modal:visible").last();
+  await pg.goto(B + "/envs"); await pg.locator(".zd-envtab", { hasText: "dev" }).waitFor({ timeout: 20000 });
+  await pg.getByText("service1").first().waitFor({timeout:20000}); ok(true, "env page renders services from zadig-lite");
+  await pg.goto(B + "/workflows"); await pg.getByText("build-flow").first().waitFor();
+  ok(true, "workflow list renders");
+  await pg.locator(".zd-wfgroup", { hasText: "build-flow" }).getByRole("button", { name: /执\s*行/ }).click();
+  await pg.getByText("Job 配置").waitFor(); await modal().getByText("build", { exact: true }).first().click(); await pg.waitForTimeout(600);
+  await modal().locator(".ant-checkbox-wrapper", { hasText: "service1 / service1" }).click();
+  await pg.screenshot({ path: "/tmp/lite-run.png" });
+  await btn("执行", modal()).click();
+  const msg = await Promise.race([pg.getByText("已触发").waitFor({ timeout: 15000 }).then(() => "ok"), pg.locator(".ant-message-error").waitFor({ timeout: 15000 }).then(async () => "err: " + await pg.locator(".ant-message-error").innerText())]);
+  ok(msg === "ok", "trigger run: " + msg);
+  await pg.goto(B + "/workflows/build-flow"); const link = pg.locator("td a", { hasText: "#" }).first(); await link.waitFor(); await link.click();
+  await pg.getByText("阶段与任务").waitFor();
+  await pg.locator(".ant-tag", { hasText: /^passed$/ }).first().waitFor({ timeout: 120000 });
+  ok(true, "task detail shows passed");
+  await pg.screenshot({ path: "/tmp/lite-task.png" });
+  ok(bad.length === 0 && errs.length === 0, "no 5xx / page errors " + JSON.stringify([...bad, ...errs]));
+  await b.close();
+})().catch((e) => { console.error(e.message); process.exit(1); });
