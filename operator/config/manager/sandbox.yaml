@@ -1,0 +1,49 @@
+# Agent 修复用的沙箱命名空间：fixer Job 在这里跑。
+# - 命名空间按 "restricted" Pod Security 标准执行（非 root、无特权、丢掉全部 capabilities）
+# - 默认拒绝所有入站；出站只放行 DNS 和 443（Anthropic API、git 托管、Go 模块代理）
+#   NetworkPolicy 不能按域名限制，要更严请用你们的出口网关 / 代理做域名白名单
+# - Job 本身不挂载 ServiceAccount token，拿不到任何集群凭据
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zadig-ops-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sandbox-egress, namespace: zadig-ops-sandbox }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]   # 不能访问集群内网和云元数据
+      ports: [{ port: 443, protocol: TCP }]
+---
+# operator 在沙箱命名空间里只需要管 Job、ConfigMap 和读日志
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: zadig-operator-sandbox, namespace: zadig-ops-sandbox }
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: zadig-operator-sandbox, namespace: zadig-ops-sandbox }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: zadig-operator-sandbox }
+subjects: [{ kind: ServiceAccount, name: zadig-operator, namespace: zadig-ops }]

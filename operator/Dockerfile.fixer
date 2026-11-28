@@ -1,0 +1,17 @@
+# 沙箱里跑的 fixer 镜像：fixer + Go 工具链（验证要跑测试）+ git + Claude Code（agent 阶段）。
+# docker build -f operator/Dockerfile.fixer -t zadig-fixer operator
+FROM golang:1.25 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN GOFLAGS=-mod=mod go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOFLAGS=-mod=mod go build -o /out/fixer ./cmd/fixer
+
+FROM golang:1.25
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/* \
+ && npm install -g @anthropic-ai/claude-code
+COPY --from=build /out/fixer /fixer
+# 非 root；Go 的缓存和 HOME 都放在可写的工作目录里（Pod 的根文件系统不要求只读，但不允许 root）
+ENV HOME=/workspace/home GOCACHE=/workspace/gocache GOMODCACHE=/workspace/gomod GOFLAGS=-mod=mod
+USER 65532:65532
+ENTRYPOINT ["/fixer"]

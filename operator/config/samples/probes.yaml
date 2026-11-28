@@ -32,3 +32,32 @@ spec:
     enabled: false
     dryRun: true
     actions: [cleanupProbeResidue, cancelStuckTasks]
+---
+# Agent 修复示例（需要 operator 带 --fixer-runner=job --fixer-image=...，并先 apply config/manager/sandbox.yaml）。
+# 分别给 Agent / 只读 / 写入各用一个 Secret：Agent 阶段拿 Anthropic key 和只读 token，验证阶段只有只读 token，
+# 只有最后"发布"那一步才有写 token；写 token 只需要 contents 和 pull requests 的写权限，并且限定在这个仓库。
+apiVersion: ops.zadig-lite.io/v1alpha1
+kind: HealthProbe
+metadata: { name: synthetic-env-autofix, namespace: zadig-ops }
+spec:
+  type: synthetic
+  intervalSeconds: 600
+  failureThreshold: 2
+  target: { url: "http://zadig-lite.zadig-console:25100", tokenSecretRef: { name: zlite-token } }
+  synthetic: { project: demo, clusterID: "0123456789abcdef12345678", registryID: "000000000000000000000001", services: [service1] }
+  autofix:
+    enabled: true
+    dryRun: true            # 先只跑 Agent 和验证；觉得靠谱了再改成 false 开 draft PR
+    maxAttempts: 2
+    repo:
+      url: https://github.com/OWNER/REPO.git
+      pushURL: https://github.com/OWNER/REPO.git
+      slug: OWNER/REPO
+      baseBranch: main
+      baseCommit: ""        # 最好填线上正在运行的版本的 commit；留空则用 baseBranch 当前的 HEAD
+    secrets:
+      agent: { name: anthropic-key, key: key }
+      repoRead: { name: git-read, key: token }
+      repoWrite: { name: git-write, key: token }
+    agent: { timeoutSeconds: 1200 }
+    verify: { workdir: backend, env: "GOFLAGS=-mod=mod" }

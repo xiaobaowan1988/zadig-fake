@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -205,6 +207,11 @@ func (r *HealthProbeReconciler) record(ctx context.Context, hp *unstructured.Uns
 		incName, err := r.raiseIncident(ctx, hp, step, lastErr, v, steps, failures)
 		if err != nil {
 			return ctrl.Result{}, err
+		}
+		if v.Category == triage.Code && boolOr(hp.Object, false, "spec", "autofix", "enabled") {
+			if err := r.requestFix(ctx, hp, incName, step, lastErr, v, steps); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		if res != nil && zl != nil && v.Category == triage.Consistency {
 			if err := r.remediate(ctx, hp, incName, res, zl); err != nil {
@@ -478,4 +485,53 @@ func (r *HealthProbeReconciler) setIncidentPhase(ctx context.Context, inc *unstr
 		_ = unstructured.SetNestedField(cur.Object, phase, "status", "phase")
 		return r.Status().Update(ctx, cur)
 	})
+}
+
+func orStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// requestFix 为 code 类的 Incident 创建一个 FixProposal（每个 Incident 只创建一个）。
+// 把规格拷贝一份进去：之后改探针的配置不会影响已经在进行的修复。
+func (r *HealthProbeReconciler) requestFix(ctx context.Context, hp *unstructured.Unstructured, incName, step, errMsg string, v triage.Verdict, steps []any) error {
+	name := "fix-" + incName
+	existing := &unstructured.Unstructured{}
+	existing.SetGroupVersionKind(FixGVK)
+	err := r.Get(ctx, types.NamespacedName{Namespace: hp.GetNamespace(), Name: name}, existing)
+	if err == nil {
+		return nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	af, _, _ := unstructured.NestedMap(hp.Object, "spec", "autofix")
+	var ev strings.Builder
+	fmt.Fprintf(&ev, "Probe `%s` (%s) keeps failing.\n\n- failing step: `%s`\n- classified as: %s — %s\n- error: %s\n\nSteps of the last run:\n", hp.GetName(), step, step, v.Category, v.Reason, errMsg)
+	for _, x := range steps {
+		m, _ := x.(map[string]any)
+		fmt.Fprintf(&ev, "- %v ok=%v %vs %v\n", m["name"], m["ok"], m["seconds"], m["error"])
+	}
+	fp := &unstructured.Unstructured{}
+	fp.SetGroupVersionKind(FixGVK)
+	fp.SetNamespace(hp.GetNamespace())
+	fp.SetName(name)
+	fp.SetLabels(map[string]string{probeLabel: hp.GetName()})
+	spec := map[string]any{"incident": incName, "probe": hp.GetName(), "evidence": ev.String(), "title": fmt.Sprintf("%s fails at %s", hp.GetName(), step)}
+	for _, k := range []string{"repo", "agent", "verify", "secrets", "dryRun", "maxAttempts"} {
+		if v, ok := af[k]; ok {
+			spec[k] = v
+		}
+	}
+	if _, ok := spec["dryRun"]; !ok {
+		spec["dryRun"] = true // 默认只验证、不开 PR
+	}
+	fp.Object["spec"] = spec
+	if err := r.Create(ctx, fp); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	r.Recorder.Eventf(hp, corev1.EventTypeNormal, "FixRequested", "created %s for incident %s", name, incName)
+	return nil
 }

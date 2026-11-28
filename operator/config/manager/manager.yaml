@@ -14,10 +14,10 @@ kind: ClusterRole
 metadata: { name: zadig-operator }
 rules:
   - apiGroups: [ops.zadig-lite.io]
-    resources: [healthprobes, incidents]
+    resources: [healthprobes, incidents, fixproposals]
     verbs: [get, list, watch, create, update, patch]
   - apiGroups: [ops.zadig-lite.io]
-    resources: [healthprobes/status, incidents/status]
+    resources: [healthprobes/status, incidents/status, fixproposals/status]
     verbs: [get, update, patch]
   - apiGroups: [""]
     resources: [secrets]
@@ -59,6 +59,7 @@ spec:
       containers:
         - name: operator
           image: registry.example.com/zadig-operator:latest
+          # 开启 Agent 修复：改成 ["--leader-elect", "--fixer-runner=job", "--fixer-image=<你们的 fixer 镜像>"]（同时 apply sandbox.yaml）
           args: ["--leader-elect"]
           ports: [{ containerPort: 8086, name: health }]
           livenessProbe: { httpGet: { path: /healthz, port: 8086 } }

@@ -51,6 +51,14 @@ spec:
                     project: { type: string }
                     stuckAfterSeconds: { type: integer }
                     leftoverAfterSeconds: { type: integer }
+                autofix:
+                  type: object
+                  description: "code 类的 Incident：让 Agent 写失败测试 + 修复，验证通过后只提 draft PR（永远不合并）。需要 operator 带 --fixer-runner。"
+                  x-kubernetes-preserve-unknown-fields: true
+                  properties:
+                    enabled: { type: boolean, default: false }
+                    dryRun: { type: boolean, default: true, description: "只跑 Agent 和验证，不开 PR" }
+                    maxAttempts: { type: integer, default: 2 }
                 remediation:
                   type: object
                   description: "自动修复（只对 consistency 类的发现生效）。默认 dryRun：只记录本来会做什么。"
