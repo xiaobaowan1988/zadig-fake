@@ -1,0 +1,86 @@
+:root { --zd-blue: #0066ff; --zd-bg: #f5f5f5; --zd-side: #f3f5fb; --zd-text: #303133; --zd-sub: #909399; --zd-line: #e4e7ed; --zd-th: #ebebeb; }
+body { margin: 0; background: var(--zd-bg); color: var(--zd-text); }
+
+.zd-shell { display: flex; min-height: 100vh; }
+.zd-side { width: 56px; background: var(--zd-side); display: flex; flex-direction: column; align-items: center; padding-top: 14px; gap: 22px; flex: none; }
+.zd-side .anticon.zd-logo { font-size: 26px; color: #f5222d; font-weight: 900; }
+.zd-side .anticon { font-size: 20px; color: #5a82e0; }
+.zd-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.zd-top { background: #fff; height: 44px; display: flex; align-items: center; padding: 0 20px; gap: 8px; font-size: 14px; color: var(--zd-sub); }
+.zd-top .sep { color: #c0c4cc; }
+.zd-top .cur { color: var(--zd-text); }
+.zd-top .spacer { flex: 1; }
+.zd-top .ant-select { min-width: 150px; }
+.zd-nav { background: #fff; display: flex; align-items: center; padding: 0 20px; border-bottom: 1px solid var(--zd-line); height: 54px; }
+.zd-nav a, .zd-nav .zd-disabled { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 20px; color: var(--zd-text); font-size: 16px; text-decoration: none; border-bottom: 2px solid transparent; }
+.zd-nav a .anticon { color: #aab0bf; font-size: 20px; }
+.zd-nav a.active { color: var(--zd-blue); border-bottom-color: var(--zd-blue); }
+.zd-nav a.active .anticon { color: var(--zd-blue); }
+.zd-nav .zd-disabled { color: #c0c4cc; cursor: not-allowed; }
+.zd-nav .zd-disabled .anticon { color: #dcdfe6; }
+.zd-nav .spacer { flex: 1; }
+.zd-content { padding: 16px 20px 40px; flex: 1; }
+
+/* 表格：灰色表头 + 白底行，与 Zadig 一致 */
+.zd-table .ant-table-thead > tr > th { background: var(--zd-th); font-weight: 400; color: var(--zd-text); font-size: 15px; border-radius: 0 !important; }
+.zd-table .ant-table-thead > tr > th::before { display: none; }
+.zd-table .ant-table-tbody > tr > td { padding: 18px 16px; }
+
+/* 环境页 */
+.zd-envtabs { display: flex; background: #e9e9e9; height: 52px; align-items: stretch; overflow-x: auto; }
+.zd-envtab { display: flex; align-items: center; gap: 8px; padding: 0 28px; color: var(--zd-text); cursor: pointer; white-space: nowrap; font-size: 15px; border-right: 1px solid #dcdfe6; }
+.zd-envtab.active { background: #fff; color: var(--zd-blue); border-radius: 8px 8px 0 0; }
+.zd-envtab .anticon { font-size: 14px; }
+.zd-card { background: #fff; padding: 24px 32px; margin-bottom: 24px; }
+.zd-info { display: grid; grid-template-columns: 1fr 1fr; row-gap: 22px; column-gap: 40px; }
+.zd-info .row { display: flex; align-items: center; min-height: 32px; }
+.zd-info .label { width: 120px; color: var(--zd-sub); flex: none; }
+.zd-ops .ant-btn { border-color: var(--zd-blue); color: var(--zd-blue); margin-right: 6px; }
+.zd-ops .ant-btn[disabled] { border-color: #d9d9d9; color: #bbb; }
+.zd-toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.zd-toolbar .total { color: var(--zd-sub); }
+.zd-toolbar .total b { color: var(--zd-text); font-weight: 500; }
+.zd-seg { margin-left: auto; display: flex; border: 1px solid var(--zd-line); border-radius: 3px; overflow: hidden; }
+.zd-seg span { padding: 5px 16px; background: #fff; cursor: default; }
+.zd-seg span.on { background: var(--zd-blue); color: #fff; }
+.zd-seg span.off { color: #c0c4cc; cursor: not-allowed; }
+.zd-status { display: inline-block; padding: 2px 12px; border-radius: 3px; border: 1px solid #b7eb8f; background: #f6ffed; color: #52c41a; }
+.zd-status.warn { border-color: #ffd591; background: #fff7e6; color: #fa8c16; }
+.zd-status.bad { border-color: #ffa39e; background: #fff1f0; color: #f5222d; }
+.zd-status.mute { border-color: #d9d9d9; background: #fafafa; color: #8c8c8c; }
+.zd-svc-link { color: #52c41a; }
+.zd-icons .anticon { font-size: 20px; color: var(--zd-blue); margin-right: 16px; cursor: pointer; }
+.zd-icons .anticon.disabled { color: #c0c4cc; cursor: not-allowed; }
+
+/* 服务详情 */
+.zd-sec { font-size: 18px; color: #6b7280; margin: 20px 0 12px; display: flex; align-items: center; }
+.zd-sec .spacer { flex: 1; }
+.zd-kv { display: flex; gap: 40px; padding: 10px 0; border-top: 1px solid var(--zd-line); }
+.zd-kv > div { flex: 1; display: flex; } .zd-kv .label { width: 100px; color: var(--zd-sub); }
+.zd-stepper { display: inline-flex; border: 1px solid var(--zd-line); border-radius: 3px; background: #fff; }
+.zd-stepper button { width: 32px; border: 0; background: #f5f5f5; cursor: pointer; color: #606266; }
+.zd-stepper button[disabled] { color: #c0c4cc; cursor: not-allowed; }
+.zd-stepper span { width: 46px; text-align: center; line-height: 30px; }
+.zd-pod { display: flex; padding: 18px 28px; border-bottom: 1px solid var(--zd-line); background: #fff; }
+.zd-pod > div { flex: 1; line-height: 2.1; } .zd-pod .act { flex: none; display: flex; gap: 8px; align-items: flex-start; }
+.zd-pod.ctr { padding-left: 28px; }
+
+/* 工作流列表 */
+.zd-chips { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.zd-chiprow { background: #ececec; border-radius: 24px; padding: 6px; display: flex; gap: 6px; }
+.zd-chip { padding: 5px 20px; border-radius: 20px; color: var(--zd-text); }
+.zd-chip.on { background: var(--zd-blue); color: #fff; }
+.zd-wfgroup { margin-bottom: 14px; }
+.zd-stagechain { display: inline-flex; align-items: center; gap: 10px; background: #fff; padding: 6px 16px; font-size: 13px; color: var(--zd-sub); border-radius: 4px 4px 0 0; }
+.zd-stagechain .ok { color: #52c41a; } .zd-stagechain .arrow { color: #c0c4cc; font-size: 11px; }
+.zd-wfrow { background: #fff; display: flex; align-items: center; padding: 18px 20px; gap: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+.zd-wfname { width: 240px; flex: none; font-weight: 600; font-size: 15px; }
+.zd-wfname a { color: var(--zd-blue); text-decoration: none; } .zd-wfname .anticon { color: #c0c4cc; margin-right: 8px; }
+.zd-bars { display: flex; align-items: flex-end; gap: 3px; height: 62px; width: 180px; flex: none; background: repeating-linear-gradient(90deg,#f0f0f0 0 15px,#fff 15px 18px); }
+.zd-bars i { display: block; width: 15px; border-radius: 1px; }
+.zd-stat { width: 150px; flex: none; } .zd-stat .k { color: var(--zd-sub); font-size: 13px; margin-bottom: 8px; } .zd-stat .v { font-size: 15px; }
+.zd-stat.last { width: 190px; }
+.zd-run { margin-left: auto; display: flex; align-items: center; gap: 22px; }
+.zd-run .ant-btn-primary { height: 50px; width: 116px; font-size: 16px; }
+.zd-run > .anticon, .zd-run span.anticon { font-size: 20px; color: #909399; }
+.zd-run .ant-btn .anticon { color: inherit; font-size: 20px; }

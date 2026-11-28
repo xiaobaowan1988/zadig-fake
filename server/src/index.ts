@@ -21,7 +21,7 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   if (!isAllowed(req.method, path)) return res.status(403).json({ message: "path not allowed" });
 
   if (MOCK) {
-    const r = mockHandle(req.method, path, req.body);
+    const r = mockHandle(req.method, path, req.body, req.query as Record<string, unknown>);
     return r ? res.status(r.status).json(r.data) : res.status(404).json({ message: "no mock for " + req.method + " " + path });
   }
 

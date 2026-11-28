@@ -1,20 +1,48 @@
-// mock 数据：字段结构是按 Zadig 源码推测的，接入真实 Zadig 后需要对照实际响应调整。
+// mock 数据：结构与 Zadig OpenAPI 源码里的响应类型一致（environment/service/types.go 等）。
+// 字段名已按源码核对，但尚未对照真实服务端响应验证。
+const nowSec = () => Math.floor(Date.now() / 1000);
+const hoursAgo = (h: number) => nowSec() - h * 3600;
+
+interface MockPod { pod_name: string; status: string; pod_ready: boolean; containers_ready: boolean; create_time: number; ip: string; images: string[]; containers: { name: string }[]; workload_name: string; workload_type: string }
+interface MockSvc { service_name: string; revision: number; deploy_strategy: string; containers: { name: string; type: string; image: string }[]; status: string; type: string; replicas: number }
+const mkEnv = (env_key: string, production: boolean, services: MockSvc[], status = "Running") => ({
+  brief: { env_key, envName: "", cluster_id: production ? "prod-cluster" : "本地集群", namespace: `demo-env-${env_key}`, production, registry_id: "reg-1", status, update_by: "admin", update_time: hoursAgo(30) },
+  services,
+});
+const svc = (name: string, image: string, replicas = 1, status = "Running", extra: { name: string; image: string }[] = []): MockSvc => ({
+  service_name: name, revision: 1, deploy_strategy: "default", status, type: "k8s", replicas,
+  containers: [...extra.map((c) => ({ ...c, type: "sidecar" })), { name, type: "normal", image }],
+});
 const envs = [
-  { name: "dev", projectName: "demo", clusterID: "local", production: false, status: "Running", namespace: "demo-env-dev", updateTime: 1730000000 },
-  { name: "staging", projectName: "demo", clusterID: "local", production: false, status: "Unstable", namespace: "demo-env-staging", updateTime: 1730100000 },
-  { name: "prod", projectName: "demo", clusterID: "prod-cluster", production: true, status: "Running", namespace: "demo-env-prod", updateTime: 1730200000 },
+  mkEnv("dev", false, [svc("service1", "registry.example.com/demo/service1:20230825143728-313-main-pr-1", 1, "Running", [{ name: "istio-proxy", image: "proxyv2:1.13.2" }]), svc("service2", "registry.example.com/demo/service2:20230825143728-313-main-pr-1", 2), svc("service3", "registry.example.com/demo/service3:20230825143728-313-main-pr-1")]),
+  mkEnv("sit", false, [svc("service1", "registry.example.com/demo/service1:v1.2.0"), svc("service2", "registry.example.com/demo/service2:v1.2.0", 1, "Unstable")], "Unstable"),
+  mkEnv("uat", false, [svc("service1", "registry.example.com/demo/service1:v1.1.0")]),
+  mkEnv("prod", true, [svc("service1", "registry.example.com/demo/service1:v1.0.0", 3), svc("service2", "registry.example.com/demo/service2:v1.0.0", 2)]),
 ];
+const findEnv = (name: string, production: boolean) => envs.find((e) => e.brief.env_key === name && e.brief.production === production);
+const podsOf = (s: MockSvc, production: boolean): MockPod[] =>
+  Array.from({ length: s.replicas }, (_, i) => ({
+    pod_name: `${s.service_name}-85556b94c4-${production ? "p" : "d"}${i}x${s.service_name.length}k`, status: s.status === "Running" ? "Running" : "Pending",
+    pod_ready: s.status === "Running", containers_ready: s.status === "Running", create_time: hoursAgo(96), ip: `10.200.15.${10 + i}`,
+    images: s.containers.map((c) => c.image), containers: s.containers.map((c) => ({ name: c.name })),
+    workload_name: s.service_name, workload_type: "Deployment",
+  }));
+const envBody = (e: ReturnType<typeof mkEnv>) => ({
+  project_key: "demo", ...e.brief, env_name: e.brief.envName, global_variables: [{ key: "REGION", value: "cn" }],
+  services: e.services.map(({ replicas: _r, ...rest }) => rest),
+});
 
 const workflows = [
-  { name: "build-and-deploy", displayName: "构建并部署", projectName: "demo", stages: ["build", "deploy"], updateTime: 1730000000 },
-  { name: "run-tests", displayName: "自动化测试", projectName: "demo", stages: ["test"], updateTime: 1730050000 },
+  { workflow_key: "build-and-deploy", workflow_name: "构建并部署", update_by: "admin", update_time: hoursAgo(72), type: "custom", stages: ["配置变更", "构建", "部署", "冒烟"] },
+  { workflow_key: "run-tests", workflow_name: "自动化测试", update_by: "admin", update_time: hoursAgo(48), type: "custom", stages: ["静态安全", "测试"] },
 ];
-
-const tasks: Record<string, any[]> = {
+const mkTask = (id: number, status: string, creator: string, h: number, dur: number) => ({
+  workflow_key: "", task_id: id, task_creator: creator, create_time: hoursAgo(h), start_time: hoursAgo(h) + 2, end_time: status === "running" ? 0 : hoursAgo(h) + 2 + dur, status,
+});
+const tasks: Record<string, ReturnType<typeof mkTask>[]> = {
   "build-and-deploy": [
-    { taskID: 3, status: "running", creator: "alice", createTime: 1730300000, startTime: 1730300005, endTime: 0 },
-    { taskID: 2, status: "passed", creator: "bob", createTime: 1730200000, startTime: 1730200003, endTime: 1730200200 },
-    { taskID: 1, status: "failed", creator: "alice", createTime: 1730100000, startTime: 1730100002, endTime: 1730100050 },
+    mkTask(10, "running", "alice", 0.1, 0), mkTask(9, "passed", "bob", 5, 61), mkTask(8, "failed", "alice", 9, 33), mkTask(7, "passed", "alice", 20, 58),
+    mkTask(6, "passed", "webhook", 26, 64), mkTask(5, "passed", "bob", 40, 59), mkTask(4, "cancelled", "bob", 44, 12), mkTask(3, "passed", "alice", 60, 70), mkTask(2, "failed", "alice", 70, 41), mkTask(1, "passed", "alice", 90, 66),
   ],
   "run-tests": [],
 };
@@ -51,34 +79,73 @@ const presets: Record<string, unknown> = {
   },
 };
 
-export function mockHandle(method: string, path: string, body: any): { status: number; data: unknown } | null {
+export function mockHandle(method: string, path: string, body: any, query: Record<string, unknown> = {}): { status: number; data: unknown } | null {
   const seg = path.split("/").filter(Boolean);
+  const ok = (data: unknown) => ({ status: 200, data });
+  const nf = (m: string) => ({ status: 404, data: { message: m } });
+
   if (method === "GET" && path === "/system/registry/project") {
-    return { status: 200, data: [
+    return ok([
       { registry_id: "reg-1", address: "registry.example.com", provider: "native", region: "", namespace: "demo", is_default: true },
       { registry_id: "reg-2", address: "ccr.ccs.tencentyun.com", provider: "tcr", region: "ap-guangzhou", namespace: "demo-prod", is_default: false },
-    ] };
+    ]);
   }
-  if (method === "GET" && seg[0] === "environments") {
-    if (seg.length === 1) return { status: 200, data: envs };
-    const e = envs.find((x) => x.name === seg[1]);
-    return e ? { status: 200, data: { ...e, services: [{ serviceName: "api", status: "Running", replicas: 2 }, { serviceName: "web", status: "Running", replicas: 1 }] } } : { status: 404, data: { message: "env not found" } };
+
+  /* ---------- 环境 ---------- */
+  if (seg[0] === "environments") {
+    if (method === "GET" && seg.length === 1) return ok(envs.filter((e) => !e.brief.production).map((e) => e.brief));
+    if (method === "GET" && seg.length === 2 && seg[1] === "production") return ok(envs.filter((e) => e.brief.production).map((e) => e.brief));
+    if (method === "POST" && path === "/environments/scale") {
+      const e = findEnv(body?.env_key, false); const s = e?.services.find((x) => x.service_name === body?.service_name);
+      if (!s) return nf("service not found");
+      s.replicas = Math.max(0, Number(body.target_replicas)); return ok({});
+    }
+    const m = /^\/environments\/image\/(deployment|statefulset)\/([^/]+)$/.exec(path);
+    if (method === "POST" && m) {
+      const s = findEnv(m[2], false)?.services.find((x) => x.service_name === body?.service_name);
+      const c = s?.containers.find((x) => x.name === body?.container_name);
+      if (!c) return nf("container not found");
+      c.image = body.image; return ok({});
+    }
+    const production = seg[1] === "production";
+    const r = production ? seg.slice(2) : seg.slice(1); // [name, ...]
+    const e = findEnv(r[0], production);
+    if (!e) return nf("env not found");
+    if (method === "GET" && r.length === 1) return ok(envBody(e));
+    if (r[1] === "service" && r[3] === "pods" && method === "GET") {
+      const s = e.services.find((x) => x.service_name === r[2]);
+      return s ? ok({ service_name: s.service_name, pods: podsOf(s, production) }) : nf("service not found");
+    }
+    if (r[1] === "service" && r[3] === "restart" && method === "POST") return ok({ message: "restarted" });
+    if (r[1] === "pod" && r[3] === "restart" && method === "POST") return ok({ message: "restarted" });
   }
-  if (method === "GET" && seg[0] === "workflows" && seg.length === 1) return { status: 200, data: { total: workflows.length, workflows } };
-  if (method === "GET" && seg[0] === "workflows" && seg[1] === "custom" && seg[3] === "tasks") {
-    const list = tasks[seg[2]] ?? [];
-    return { status: 200, data: { total: list.length, workflowTasks: list } };
+
+  /* ---------- 流水线 ---------- */
+  if (method === "GET" && path === "/workflows") {
+    return ok({ workflows: workflows.map(({ stages: _s, ...w }) => w) });
   }
-  if (method === "GET" && seg[0] === "workflows" && seg[1] === "custom" && seg[3] === "task" && seg[4] === "preset") {
-    return seg[2] in tasks ? { status: 200, data: presets[seg[2]] ?? { name: seg[2], params: [], stages: [] } } : { status: 404, data: { message: "workflow not found" } };
-  }
-  if (method === "POST" && seg[0] === "workflows" && seg[1] === "custom" && seg[2] === "task") {
-    const name = body?.workflow_key as string;
-    if (!name || !body?.project_key) return { status: 400, data: { message: "project_key and workflow_key are required" } };
-    const list = (tasks[name] ??= []);
-    const taskID = (list[0]?.taskID ?? 0) + 1;
-    list.unshift({ taskID, status: "running", creator: "mock", createTime: Math.floor(Date.now() / 1000), startTime: 0, endTime: 0 });
-    return { status: 200, data: { project_name: body.project_key, workflow_name: name, task_id: taskID } };
+  if (seg[0] === "workflows" && seg[1] === "custom") {
+    const name = seg[2];
+    if (method === "GET" && seg[3] === "detail") {
+      const w = workflows.find((x) => x.workflow_key === name);
+      return w ? ok({ workflow_key: w.workflow_key, workflow_name: w.workflow_name, description: "", stages: w.stages.map((n) => ({ name: n })) }) : nf("workflow not found");
+    }
+    if (method === "GET" && seg[3] === "tasks") {
+      const list = (tasks[name] ?? []).map((t) => ({ ...t, workflow_key: name }));
+      const size = Number(query.pageSize ?? 20);
+      return ok({ total: list.length, workflow_tasks: list.slice(0, size) });
+    }
+    if (method === "GET" && seg[3] === "task" && seg[4] === "preset") {
+      return name in tasks ? ok(presets[name] ?? { name, params: [], stages: [] }) : nf("workflow not found");
+    }
+    if (method === "POST" && name === "task") {
+      const wf = body?.workflow_key as string;
+      if (!wf || !body?.project_key) return { status: 400, data: { message: "project_key and workflow_key are required" } };
+      const list = (tasks[wf] ??= []);
+      const task_id = (list[0]?.task_id ?? 0) + 1;
+      list.unshift(mkTask(task_id, "running", "mock", 0, 0));
+      return ok({ project_name: body.project_key, workflow_name: wf, task_id });
+    }
   }
   return null;
 }
