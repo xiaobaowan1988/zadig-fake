@@ -14,10 +14,11 @@ const ALLOW = /^\/(environments|workflows)(\/|$)/;
 const GET_ONLY = [
   /^\/system\/registry\/project$/, /^\/system\/cluster$/, /^\/service\/yaml\/services$/, /^\/build$/, /^\/delivery\/releases$/,
   /^\/logs\/sse\/pods\/[^/]+\/containers\/[^/]+$/,
+  /^\/logs\/log\/v4\/workflow\/[^/]+\/\d+\/[^/]+$/, /^\/logs\/sse\/v4\/workflow\/[^/]+\/\d+\/[^/]+\/\d+$/,
   /^\/quality\/testing\/[^/]+$/, /^\/quality\/testing\/[^/]+\/task\/\d+$/, /^\/quality\/codescan\/[^/]+\/task\/\d+$/,
 ];
 const isAllowed = (method: string, path: string) => ALLOW.test(path) || (method === "GET" && GET_ONLY.some((r) => r.test(path)));
-const LOG_SSE = /^\/logs\/sse\/pods\/([^/]+)\/containers\/([^/]+)$/;
+const LOG_SSE = /^\/logs\/sse\/(?:pods\/([^/]+)\/containers\/([^/]+)|v4\/workflow\/([^/]+)\/(\d+)\/([^/]+)\/\d+)$/;
 
 /**
  * 内部接口：OpenAPI 没有的功能（睡眠/唤醒、变更记录、调试容器）。这些是 Zadig 自己的前端使用的 /api/aslan/... 接口，
@@ -47,7 +48,8 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   if (!(internal ? isInternalAllowed(req.method, path) : isAllowed(req.method, path))) return res.status(403).json({ message: "path not allowed" });
 
   if (MOCK && LOG_SSE.test(path)) {
-    const [, pod, container] = LOG_SSE.exec(path)!;
+    const m = LOG_SSE.exec(path)!;
+    const pod = m[1] ?? `${m[3]}#${m[4]}`, container = m[2] ?? m[5];
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     let i = 0;
     const t = setInterval(() => {

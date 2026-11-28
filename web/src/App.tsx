@@ -6,6 +6,7 @@ import EnvPage from "./pages/EnvPage";
 import ServiceDetail from "./pages/ServiceDetail";
 import WorkflowList from "./pages/WorkflowList";
 import WorkflowTasks from "./pages/WorkflowTasks";
+import TaskDetail from "./pages/TaskDetail";
 import { BuildsPage, ServicesPage, VersionsPage } from "./pages/ListPages";
 import { CodeScanPage, TestingPage } from "./pages/QualityPages";
 import WorkflowEditor from "./pages/WorkflowEditor";
@@ -50,6 +51,7 @@ export default function App() {
             <Route path="/workflows" element={<WorkflowList project={project} />} />
             <Route path="/workflows/new" element={<WorkflowEditor project={project} />} />
             <Route path="/workflows/:name/edit" element={<WorkflowEditor project={project} />} />
+            <Route path="/workflows/:name/tasks/:id" element={<TaskDetail project={project} />} />
             <Route path="/workflows/:name" element={<WorkflowTasks project={project} />} />
             <Route path="/services" element={<ServicesPage project={project} />} />
             <Route path="/builds" element={<BuildsPage project={project} />} />

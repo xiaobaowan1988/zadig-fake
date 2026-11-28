@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { BuildBrief, CfgType, EnvBrief, EnvCfgBrief, EnvCfgDetail, EnvDetail, Kv, KubeEvent, Registry, ReleaseBrief, RunRequest, ServiceBrief, ServicePods, Workflow, WorkflowDetailFull, WorkflowPreset, WorkflowTask, WorkflowView } from "./types";
+import type { BuildBrief, CfgType, EnvBrief, EnvCfgBrief, EnvCfgDetail, EnvDetail, Kv, KubeEvent, Registry, ReleaseBrief, RunRequest, ServiceBrief, ServicePods, TaskDetail, Workflow, WorkflowDetailFull, WorkflowPreset, WorkflowTask, WorkflowView } from "./types";
 
 const q = (projectKey: string, extra = "") => `?projectKey=${encodeURIComponent(projectKey)}${extra}`;
 const prod = (production: boolean) => (production ? "/production" : "");
@@ -257,3 +257,26 @@ export const DEBUG_CONTAINER = "zadig-debug";
 export const useStartDebug = (p: string) =>
   useEnvWrite(p, (v: { env: string; production: boolean; pod: string; targetContainer: string }) =>
     api(`${ENVAPI}/kube/${v.env}/pods/${v.pod}/debugcontainer${iq(p, `&production=${v.production}&targetContainer=${encodeURIComponent(v.targetContainer)}`)}`, { method: "POST", json: {} }));
+
+/* ---------------- 工作流任务详情与日志 ---------------- */
+const ACTIVE = new Set(["created", "running", "queued", "waiting", "prepare", "pause", "blocked", "wait_approval"]);
+export const isActiveStatus = (s?: string) => ACTIVE.has((s ?? "").toLowerCase());
+
+export const useTaskDetail = (p: string, wf: string, id: number) =>
+  useQuery({
+    queryKey: ["task", p, wf, id],
+    queryFn: () => api<TaskDetail>(`/workflows/custom/task?workflowKey=${encodeURIComponent(wf)}&taskId=${id}`),
+    refetchInterval: (q) => (isActiveStatus(q.state.data?.status) ? 3000 : false), // 运行中才轮询
+  });
+
+/** 已结束任务保存的日志（纯文本，存放在对象存储里） */
+export const fetchJobLog = (p: string, wf: string, id: number, job: string) =>
+  api<string>(`/logs/log/v4/workflow/${encodeURIComponent(wf)}/${id}/${encodeURIComponent(job)}${q(p)}`);
+
+export function useCancelTask(p: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { wf: string; id: number }) => api(`/workflows/custom/task?workflowKey=${encodeURIComponent(v.wf)}&taskId=${v.id}`, { method: "DELETE", json: {} }),
+    onSuccess: (_d, v) => { qc.invalidateQueries({ queryKey: ["task", p, v.wf, v.id] }); qc.invalidateQueries({ queryKey: ["tasks", p, v.wf] }); },
+  });
+}

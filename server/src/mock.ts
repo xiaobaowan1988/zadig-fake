@@ -133,6 +133,11 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
       { cluster_id: "prod-cluster", name: "生产集群", production: true, local: false, status: "normal", type: "agent", project_names: [] },
     ]);
   }
+  const lm = /^\/logs\/log\/v4\/workflow\/([^/]+)\/(\d+)\/([^/]+)$/.exec(path);
+  if (method === "GET" && lm) {
+    // 已结束任务保存的日志是纯文本
+    return ok(`====================== job-executor Start ======================\n[2026-11-28 03:10:54]\tStart download archive zadig-build-cache.tar.gz.\n[2026-11-28 03:10:54]\tExecuting user script.\n[2026-11-28 03:10:54]   CACHE-HIT marker=written-1\n[2026-11-28 03:10:54]   build-done (${lm[1]} #${lm[2]} ${lm[3]})\n[2026-11-28 03:10:54]   Job Status: success\n====================== job-executor End. Duration: 0.29 seconds ======================\n`);
+  }
   if (method === "GET" && path === "/service/yaml/services") return ok(catalog);
   let m: RegExpExecArray | null;
 
@@ -303,6 +308,25 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
       const i = workflows.findIndex((x) => x.workflow_key === query.workflowKey);
       if (i < 0) return nf("workflow not found");
       workflows.splice(i, 1); return ok({});
+    }
+    if (method === "GET" && name === "task") {
+      const wf = String(query.workflowKey ?? ""), id = Number(query.taskId);
+      const w = workflows.find((x) => x.workflow_key === wf), t = (tasks[wf] ?? []).find((x) => x.task_id === id);
+      if (!w || !t) return { status: 500, data: { code: 500, description: "mongo: no documents in result", message: "Internal Error: " } };
+      const running = t.status === "running";
+      return ok({
+        task_id: t.task_id, workflow_key: wf, workflow_name: w.workflow_name, project_key: "demo", params: [], status: t.status, remark: "", task_creator: t.task_creator,
+        create_time: t.create_time, start_time: t.start_time, end_time: t.end_time,
+        stages: w.stages.map((st, si) => ({
+          name: st.name, status: running ? (si <= 1 ? "running" : "") : t.status, start_time: t.start_time, end_time: t.end_time, parallel: false, error: "",
+          jobs: st.jobs.map((j) => ({ name: `job-0-${si}-0-${j.name}`, key: j.name, display_name: j.name, origin_name: j.name, type: j.type, status: running ? (si <= 1 ? "running" : "") : t.status, start_time: t.start_time, end_time: t.end_time, cost_seconds: t.end_time ? t.end_time - t.start_time : 0, error: t.status === "failed" ? "exit status 1" : "", spec: { repos: [], image: "", package: "", service_name: "", service_module: "", envs: [] } })),
+        })),
+      });
+    }
+    if (method === "DELETE" && name === "task") {
+      const t = (tasks[String(query.workflowKey)] ?? []).find((x) => x.task_id === Number(query.taskId));
+      if (!t) return nf("task not found");
+      t.status = "cancelled"; t.end_time = nowSec(); return ok({});
     }
     if (method === "GET" && seg[3] === "detail") {
       const w = workflows.find((x) => x.workflow_key === name);

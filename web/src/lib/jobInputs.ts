@@ -30,7 +30,8 @@ export function initJobState(job: PresetJob, registries: Registry[] = []): JobSt
   const enabled = !job.skipped;
 
   if (job.type === BUILD) {
-    const defs: any[] = spec.service_and_builds ?? [];
+    // 真实预设里 service_and_builds（本次运行已选）常为空，工作流里配置的默认服务在 default_service_and_builds
+    const defs: any[] = spec.service_and_builds?.length ? spec.service_and_builds : spec.default_service_and_builds ?? [];
     const defMap = new Map(defs.map((d) => [svcKey(d.service_name, d.service_module), d]));
     const opts: any[] = spec.service_and_builds_options?.length ? spec.service_and_builds_options : defs;
     const svcs = opts.map((o): BuildSvc => {

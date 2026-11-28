@@ -83,3 +83,15 @@ export interface EditJob { name: string; type: string; spec: unknown; [k: string
 export interface EditStage { name: string; parallel?: boolean; jobs: EditJob[] }
 export interface EditParam { name: string; description?: string; type: string; value?: string; choice_option?: string[] }
 export interface WorkflowDetailFull extends WorkflowDetail { project_key?: string; concurrency_limit?: number; params?: EditParam[]; stages?: EditStage[] }
+
+/** GET /openapi/workflows/custom/task?workflowKey=&taskId= （参数名是驼峰：workflowKey、taskId） */
+export interface JobTask {
+  name: string; key: string; display_name: string; origin_name: string; type: string; status: string
+  start_time: number; end_time: number; cost_seconds: number; error: string
+  spec?: { image?: string; service_name?: string; service_module?: string }
+}
+export interface StageTask { name: string; status: string; start_time: number; end_time: number; parallel: boolean; error: string; jobs: JobTask[] }
+export interface TaskDetail {
+  task_id: number; workflow_key: string; workflow_name: string; project_key: string; status: string; remark: string; task_creator: string
+  create_time: number; start_time: number; end_time: number; stages: StageTask[]
+}
