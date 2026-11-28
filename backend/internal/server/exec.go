@@ -401,7 +401,7 @@ type podJob struct {
 	Docker                               *dockerPlan
 }
 
-// dockerPlan 描述构建完成后的镜像构建与推送（通过 Pod 里的 BuildKit 边车完成）。
+// dockerPlan 描述构建完成后的镜像构建与推送（由独立的 buildkitd 完成）。
 type dockerPlan struct {
 	Image, Host, User, Pass, WorkDir, DockerFile, BuildArgs string
 	Platform                                                string
