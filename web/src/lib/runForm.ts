@@ -1,56 +1,54 @@
 import type { PresetParam, RunParam } from "../api/types";
+import { initRepoRef, repoRefFields, validateRepoRef, type RepoRefState } from "./repoRef";
 
 /** 表单里每个参数的取值（以 params 下标为 key） */
 export interface ParamFormValue {
   value?: string
   choice?: string | string[]
-  repo?: { branch?: string; tag?: string; commit_id?: string }
+  repo?: RepoRefState
 }
 
 /** 预设参数 → 表单初始值 */
 export function initialValues(params: PresetParam[]): ParamFormValue[] {
   return params.map((p) => {
-    if (p.type === "choice") {
-      const sel = p.choice_value?.length ? p.choice_value : p.value ? [p.value] : [];
-      return { choice: p.is_multi_select ? sel : sel[0] };
-    }
-    if (p.type === "repo") {
-      return { repo: { branch: p.repo?.branch, tag: p.repo?.tag, commit_id: p.repo?.commit_id } };
-    }
+    if (p.type === "multi-select") return { choice: p.choice_value ?? [] };
+    if (p.type === "choice") return { choice: p.value || p.choice_value?.[0] || undefined };
+    if (p.type === "repo") return { repo: initRepoRef(p.repo) };
     return { value: p.value ?? "" };
   });
 }
 
-/** 表单取值 → 触发请求的 parameters */
-export function buildParameters(params: PresetParam[], values: ParamFormValue[]): RunParam[] {
-  return params.map((p, i) => {
+/**
+ * 表单取值 → 触发请求的 parameters。
+ * 服务端：choice 读 `value`（必须在选项内），multi-select 读 `choice_value`；file 类型暂不支持，直接不提交。
+ */
+export function buildParameters(params: PresetParam[], values: ParamFormValue[]): { parameters: RunParam[]; errors: string[] } {
+  const errors: string[] = [];
+  const parameters: RunParam[] = [];
+  params.forEach((p, i) => {
     const v = values[i] ?? {};
     switch (p.type) {
-      case "choice": {
-        const c = v.choice;
-        return { name: p.name, type: p.type, choice_value: Array.isArray(c) ? c : c ? [c] : [] };
-      }
+      case "choice":
+        parameters.push({ name: p.name, type: p.type, value: typeof v.choice === "string" ? v.choice : "" });
+        break;
+      case "multi-select":
+        parameters.push({ name: p.name, type: p.type, choice_value: Array.isArray(v.choice) ? v.choice : [] });
+        break;
       case "repo": {
-        const r = v.repo ?? {};
-        return {
+        const r = v.repo ?? initRepoRef(p.repo);
+        const err = validateRepoRef(r);
+        if (err) errors.push(`参数 ${p.name}：${err}`);
+        parameters.push({
           name: p.name, type: p.type,
-          repo: {
-            codehost_name: p.repo?.codehost_name, repo_namespace: p.repo?.repo_namespace, repo_name: p.repo?.repo_name,
-            branch: r.branch || undefined, tag: r.tag || undefined,
-            commit_id: r.commit_id || undefined, enable_commit: !!r.commit_id,
-          },
-        };
+          repo: { codehost_name: p.repo?.codehost_name, repo_namespace: p.repo?.repo_namespace, repo_name: p.repo?.repo_name, ...repoRefFields(r) },
+        });
+        break;
       }
+      case "file":
+        break;
       default:
-        return { name: p.name, type: p.type, value: v.value ?? "" };
+        parameters.push({ name: p.name, type: p.type, value: v.value ?? "" });
     }
   });
-}
-
-/** 解析“高级：job inputs”文本框；空串视为 []，必须是数组 */
-export function parseInputs(text: string): unknown[] {
-  if (!text.trim()) return [];
-  const v = JSON.parse(text);
-  if (!Array.isArray(v)) throw new Error("inputs 必须是 JSON 数组");
-  return v;
+  return { parameters, errors };
 }

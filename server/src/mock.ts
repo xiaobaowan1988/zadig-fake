@@ -19,17 +19,34 @@ const tasks: Record<string, any[]> = {
   "run-tests": [],
 };
 
+const gh = { codehost_name: "github", repo_namespace: "demo", repo_name: "api", branch: "main" };
 const presets: Record<string, unknown> = {
   "build-and-deploy": {
     name: "build-and-deploy",
     params: [
       { name: "VERSION", description: "发布版本号", type: "string", value: "1.0.0" },
       { name: "RELEASE_NOTE", type: "text", value: "" },
-      { name: "TARGET_ENV", type: "choice", choice_option: ["dev", "staging", "prod"], choice_value: ["dev"], is_multi_select: false },
-      { name: "REGIONS", type: "choice", choice_option: ["cn", "us", "eu"], choice_value: ["cn"], is_multi_select: true },
-      { name: "SRC", type: "repo", repo: { codehost_name: "github", repo_namespace: "demo", repo_name: "api", branch: "main" } },
+      { name: "TARGET_ENV", type: "choice", choice_option: ["dev", "staging", "prod"], value: "dev" },
+      { name: "REGIONS", type: "multi-select", choice_option: ["cn", "us", "eu"], choice_value: ["cn"] },
+      { name: "SRC", type: "repo", repo: gh },
     ],
-    stages: [{ name: "build", jobs: [{ name: "build-api", type: "zadig-build" }] }, { name: "deploy", jobs: [{ name: "deploy-api", type: "zadig-deploy" }] }],
+    stages: [
+      { name: "build", jobs: [{ name: "build-api", type: "zadig-build", skipped: false, spec: {
+        service_and_builds_options: [
+          { service_name: "api", service_module: "api", repos: [gh], key_vals: [{ key: "GOFLAGS", value: "-v", type: "string" }, { key: "MODE", value: "release", type: "choice", choice_option: ["debug", "release"] }, { key: "TOKEN", value: "", type: "string", is_credential: true }] },
+          { service_name: "web", service_module: "web", repos: [{ ...gh, repo_name: "web" }], key_vals: [] },
+        ],
+        service_and_builds: [{ service_name: "api", service_module: "api", repos: [gh], key_vals: [{ key: "GOFLAGS", value: "-v", type: "string" }, { key: "MODE", value: "release", type: "choice", choice_option: ["debug", "release"] }, { key: "TOKEN", value: "", type: "string", is_credential: true }] }],
+      } }] },
+      { name: "deploy", jobs: [{ name: "deploy-api", type: "zadig-deploy", skipped: false, spec: {
+        source: "fromjob", job_name: "build-api", env: "dev",
+        env_options: [
+          { env: "dev", services: [{ service_name: "api", modules: [{ service_module: "api", image: "" }] }, { service_name: "web", modules: [{ service_module: "web", image: "" }] }] },
+          { env: "staging", services: [{ service_name: "api", modules: [{ service_module: "api", image: "" }] }] },
+        ],
+        services: [{ service_name: "api", modules: [{ service_module: "api", image: "" }] }],
+      } }, { name: "notify", type: "notification", skipped: false, spec: {} }] },
+    ],
   },
 };
 
