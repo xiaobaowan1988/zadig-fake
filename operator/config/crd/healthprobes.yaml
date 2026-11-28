@@ -1,0 +1,54 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: healthprobes.ops.zadig-lite.io }
+spec:
+  group: ops.zadig-lite.io
+  scope: Namespaced
+  names: { kind: HealthProbe, listKind: HealthProbeList, plural: healthprobes, singular: healthprobe, shortNames: [hp] }
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: { status: {} }
+      additionalPrinterColumns:
+        - { name: Type, type: string, jsonPath: .spec.type }
+        - { name: Result, type: string, jsonPath: .status.lastResult }
+        - { name: Failures, type: integer, jsonPath: .status.consecutiveFailures }
+        - { name: Incident, type: string, jsonPath: .status.openIncident }
+        - { name: LastRun, type: date, jsonPath: .status.lastRunTime }
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [type, target]
+              properties:
+                type: { type: string, enum: [synthetic, consistency], description: "synthetic：真的把核心流程跑一遍；consistency：对比 zadig-lite 的记录和集群实际状态" }
+                intervalSeconds: { type: integer, minimum: 30, default: 300 }
+                failureThreshold: { type: integer, minimum: 1, default: 2, description: "连续失败几次才创建 Incident（防抖）" }
+                target:
+                  type: object
+                  required: [url, tokenSecretRef]
+                  properties:
+                    url: { type: string }
+                    tokenSecretRef:
+                      type: object
+                      required: [name]
+                      properties: { name: { type: string }, key: { type: string, default: token } }
+                synthetic:
+                  type: object
+                  properties:
+                    project: { type: string }
+                    clusterID: { type: string }
+                    registryID: { type: string }
+                    services: { type: array, items: { type: string } }
+                    workflow: { type: string }
+                    workflowInputs: { type: string, description: "OpenAPI 的 inputs 数组，JSON 字符串" }
+                consistency:
+                  type: object
+                  properties:
+                    project: { type: string }
+                    stuckAfterSeconds: { type: integer }
+                    leftoverAfterSeconds: { type: integer }
+            status: { type: object, x-kubernetes-preserve-unknown-fields: true }

@@ -1,0 +1,29 @@
+# token 要和 zadig-lite 的 ZLITE_TOKEN 一致。建议给 operator 单独建一个测试项目，别用生产项目。
+apiVersion: v1
+kind: Secret
+metadata: { name: zlite-token, namespace: zadig-ops }
+stringData: { token: "change-me" }
+---
+apiVersion: ops.zadig-lite.io/v1alpha1
+kind: HealthProbe
+metadata: { name: synthetic-env, namespace: zadig-ops }
+spec:
+  type: synthetic
+  intervalSeconds: 600
+  failureThreshold: 2
+  target: { url: "http://zadig-lite.zadig-console:25100", tokenSecretRef: { name: zlite-token } }
+  synthetic:
+    project: demo
+    clusterID: "0123456789abcdef12345678"
+    registryID: "000000000000000000000001"
+    services: [service1]
+---
+apiVersion: ops.zadig-lite.io/v1alpha1
+kind: HealthProbe
+metadata: { name: consistency, namespace: zadig-ops }
+spec:
+  type: consistency
+  intervalSeconds: 300
+  failureThreshold: 2
+  target: { url: "http://zadig-lite.zadig-console:25100", tokenSecretRef: { name: zlite-token } }
+  consistency: { project: demo }
