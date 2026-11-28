@@ -136,6 +136,9 @@ func (s *Server) envDetail(prod bool) httpx.HandlerFunc {
 			"cluster_id": e.ClusterID, "namespace": e.Namespace, "registry_id": e.RegistryID, "global_variables": vars,
 			"services": views, "status": envStatus(e, statuses),
 		}
+		if e.DeployMode != "" {
+			out["deploy_mode"] = e.DeployMode
+		}
 		if e.Alias != "" { // 与 Zadig 一致：别名为空时不返回
 			out["env_name"] = e.Alias
 		}
@@ -154,6 +157,7 @@ type createEnvReq struct {
 	Namespace       string `json:"namespace"`
 	RegistryID      string `json:"registry_id"`
 	GlobalVariables []KV   `json:"global_variables"`
+	DeployMode      string `json:"deploy_mode"`
 	Services        []struct {
 		ServiceName string `json:"service_name"`
 		VariableKvs []KV   `json:"variable_kvs"`
@@ -202,6 +206,14 @@ func (s *Server) createEnv(prod bool) httpx.HandlerFunc {
 				return httpx.BadRequest("namespace %q is already used by environment %s/%s", req.Namespace, o.Project, o.Name)
 			}
 		}
+		if req.DeployMode != "" && req.DeployMode != DeployModeArgo {
+			return httpx.BadRequest("unsupported deploy_mode %q (supported: argocd)", req.DeployMode)
+		}
+		if req.DeployMode == DeployModeArgo {
+			if err := s.argoReady(); err != nil {
+				return err
+			}
+		}
 		// 先确认所有服务模板都存在，再动集群
 		tmpls := map[string]*Service{}
 		for _, rs := range req.Services {
@@ -224,7 +236,7 @@ func (s *Server) createEnv(prod bool) httpx.HandlerFunc {
 			vars = []KV{}
 		}
 		e := &Env{Project: req.ProjectKey, Name: req.EnvKey, Alias: req.EnvName, ClusterID: req.ClusterID, Namespace: req.Namespace, RegistryID: req.RegistryID,
-			Production: prod, Vars: vars, Status: "creating", UpdateBy: c.User, UpdateTime: now(), NamespaceCreated: created}
+			Production: prod, Vars: vars, DeployMode: req.DeployMode, Status: "creating", UpdateBy: c.User, UpdateTime: now(), NamespaceCreated: created}
 		unlock := lockEnv(e.id())
 		defer unlock()
 		if err := s.saveEnv(e); err != nil {
@@ -310,6 +322,16 @@ func (s *Server) deleteEnv(prod bool) httpx.HandlerFunc {
 		ctx := c.R.Context()
 		e.Status = "deleting"
 		_ = s.saveEnv(e)
+		if e.argo() { // Argo CD 的 Application 不随命名空间消失：先逐个删掉（isDelete=false 时保留集群里的资源）
+			svcs, _ := s.envServices(e)
+			for i := range svcs {
+				if err := s.argoRemove(ctx, e, svcs[i].Name, isDelete); err != nil {
+					e.Status = "failed"
+					_ = s.saveEnv(e)
+					return httpx.BadRequest("%v", err)
+				}
+			}
+		}
 		if isDelete {
 			if e.NamespaceCreated {
 				if err := s.K.CS.CoreV1().Namespaces().Delete(ctx, e.Namespace, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
@@ -338,6 +360,9 @@ func (s *Server) deleteEnv(prod bool) httpx.HandlerFunc {
 
 // removeServiceResources 删除一个服务在集群里的资源（用当前渲染结果定位）。
 func (s *Server) removeServiceResources(ctx context.Context, e *Env, es *EnvService) error {
+	if e.argo() {
+		return s.argoRemove(ctx, e, es.Name, true)
+	}
 	sv, err := s.getService(e.Project, es.Name, e.Production)
 	if err != nil {
 		return nil // 模板已被删除：没法渲染，按标签清理工作负载
@@ -679,6 +704,22 @@ func (s *Server) setImage(ctx context.Context, e *Env, service, kind, workload, 
 	es, ok := s.envServiceRecord(e.Project, e.Name, e.Production, service)
 	if !ok {
 		return httpx.BadRequest("service %q is not in environment %q", service, e.Name)
+	}
+	if e.argo() { // GitOps：改的是配置仓库里的清单，不是直接改集群
+		sv, err := s.getService(e.Project, service, e.Production)
+		if err != nil {
+			return err
+		}
+		if es.Images == nil {
+			es.Images = map[string]string{}
+		}
+		es.Images[container] = image
+		if err := s.argoDeploy(ctx, e, sv, es); err != nil {
+			return err
+		}
+		e.UpdateBy, e.UpdateTime = "admin", now()
+		_ = s.saveEnv(e)
+		return nil
 	}
 	patch := []byte(fmt.Sprintf(`{"spec":{"template":{"spec":{"containers":[{"name":%q,"image":%q}]}}}}`, container, image))
 	var err error

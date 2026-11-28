@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ type Config struct {
 	ImagePullPolicy                 string
 	ClusterName                     string
 	LogDir                          string
+	Argo                            argoConf
 }
 
 func env(k, def string) string {
@@ -54,6 +56,7 @@ func ConfigFromEnv() Config {
 		BuildBaseImage:   env("BUILD_BASE_IMAGE", "docker.io/library/buildpack-deps:${BuildOS}-scm"),
 		ImagePullPolicy:  env("IMAGE_PULL_POLICY", "IfNotPresent"),
 		ClusterName:      env("ZLITE_CLUSTER_NAME", "local"),
+		Argo:             argoConfFromEnv(),
 	}
 }
 
@@ -62,6 +65,8 @@ type Server struct {
 	DB   *store.Store
 	K    *kube.Client
 	Blob *blob.Store
+	Argo *argoClient
+	Git  *gitops
 	R    *httpx.Router
 	Cron *cron.Cron
 	ctx  context.Context
@@ -89,6 +94,10 @@ func New(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{Cfg: cfg, DB: db, K: k, Blob: b, R: &httpx.Router{}, Cron: cron.New(), ctx: ctx, running: map[string]context.CancelFunc{}, sleepJobs: map[string]cron.EntryID{}, events: newEventHub()}
+	if cfg.Argo.enabled() {
+		s.Argo = newArgoClient(cfg.Argo)
+		s.Git = &gitops{c: cfg.Argo, dir: filepath.Join(filepath.Dir(cfg.DBPath), "gitops")}
+	}
 	s.R.Auth = s.auth
 	s.R.Public = func(method, path string) bool {
 		return method == "GET" && (path == "/api/health" || path == "/api/system/initialization/status")
@@ -129,6 +138,7 @@ func (s *Server) routes() {
 	r.GET("/api/system/initialization/status", func(c *httpx.Ctx) error { return c.OK(map[string]bool{"initialized": true}) })
 	s.routesProjects(r)
 	s.routesCodeHosts(r)
+	s.routesArgo(r)
 	s.routesEnvs(r)
 	s.routesEnvExtra(r)
 	s.routesWorkflows(r)

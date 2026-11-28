@@ -40,7 +40,8 @@ type Env struct {
 	RegistryID string `json:"registry_id"`
 	Production bool   `json:"production"`
 	Vars       []KV   `json:"global_variables"`
-	Status     string `json:"status"` // 只记录过渡状态 creating/updating/deleting/failed，其余按集群里的实际情况计算
+	DeployMode string `json:"deploy_mode,omitempty"` // "" 直接下发；"argocd" 经 Argo CD 部署
+	Status     string `json:"status"`                // 只记录过渡状态 creating/updating/deleting/failed，其余按集群里的实际情况计算
 	UpdateBy   string `json:"update_by"`
 	UpdateTime int64  `json:"update_time"`
 	// 命名空间是否由 zadig-lite 创建：只有这种命名空间在删除环境时才会一起删掉
@@ -233,6 +234,9 @@ func (s *Server) labelsFor(e *Env, svc string) map[string]string {
 
 // deployService 把一个服务渲染并应用到环境的命名空间，同时更新记录。
 func (s *Server) deployService(ctx context.Context, e *Env, sv *Service, es *EnvService) error {
+	if e.argo() {
+		return s.argoDeploy(ctx, e, sv, es)
+	}
 	objs, err := s.renderObjects(ctx, e, sv, es)
 	if err != nil {
 		return err
@@ -385,6 +389,7 @@ type envServiceView struct {
 	VariableKVs    []KV           `json:"variable_kvs"`
 	Status         string         `json:"status"`
 	Type           string         `json:"type"`
+	ArgoApp        *argoAppView   `json:"argo_app,omitempty"`
 }
 
 type envContainer struct {
@@ -400,6 +405,10 @@ func (s *Server) serviceViews(ctx context.Context, e *Env) ([]envServiceView, []
 		return nil, nil, httpx.Internal(err)
 	}
 	sort.Slice(svcs, func(i, j int) bool { return svcs[i].Name < svcs[j].Name })
+	var apps map[string]argoAppView
+	if e.argo() {
+		apps = s.argoApps(ctx, e)
+	}
 	views := make([]envServiceView, 0, len(svcs))
 	var statuses []string
 	for _, es := range svcs {
@@ -419,7 +428,12 @@ func (s *Server) serviceViews(ctx context.Context, e *Env) ([]envServiceView, []
 		if vars == nil {
 			vars = []KV{}
 		}
-		views = append(views, envServiceView{Name: es.Name, Revision: es.Revision, DeployStrategy: "deploy", Containers: cs, VariableKVs: vars, Status: st, Type: "k8s"})
+		v := envServiceView{Name: es.Name, Revision: es.Revision, DeployStrategy: "deploy", Containers: cs, VariableKVs: vars, Status: st, Type: "k8s"}
+		if a, ok := apps[es.Name]; ok {
+			a.Path = argoPath(e, es.Name)
+			v.ArgoApp = &a
+		}
+		views = append(views, v)
 	}
 	return views, statuses, nil
 }
