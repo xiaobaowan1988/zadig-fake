@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, Drawer, Form, Input, Modal, Space, Switch, Table, Tag, Typography, message } from "antd";
-import { useEnvSleep, useOperationLogs, useSaveSleepCron, useSleepCron, type SleepCron } from "../api/hooks";
+import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { useDeleteEnv, useEnvSleep, useOperationLogs, useSaveSleepCron, useSleepCron, type SleepCron } from "../api/hooks";
 import { fmtTime } from "../lib/format";
 
 const fail = (e: unknown) => message.error(String(e));
@@ -59,5 +59,19 @@ export function OperationLogDrawer({ project, env, production, open, onClose }: 
           { title: "结果", dataIndex: "status", width: 80, render: (s: number) => <Tag color={s >= 200 && s < 300 ? "green" : s ? "red" : "default"}>{s || "-"}</Tag> },
         ]} />
     </Drawer>
+  );
+}
+
+/** 删除环境：可选是否同时删除集群里的资源（对应服务端的 isDelete 参数） */
+export function DeleteEnvModal({ project, env, production, open, onClose, onDeleted }: { project: string; env: string; production: boolean; open: boolean; onClose: () => void; onDeleted: () => void }) {
+  const del = useDeleteEnv(project);
+  const [deleteResources, setDeleteResources] = useState(true);
+  useEffect(() => { if (open) setDeleteResources(true); }, [open]);
+  return (
+    <Modal title={`删除环境 ${env}`} open={open} onCancel={onClose} okText="删除" okButtonProps={{ danger: true }} confirmLoading={del.isPending} destroyOnHidden
+      onOk={() => del.mutate({ env, production, deleteResources }, { onSuccess: () => { message.success("环境已删除"); onClose(); onDeleted(); }, onError: fail })}>
+      <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="环境删除后不可恢复。" />
+      <Checkbox checked={deleteResources} onChange={(e) => setDeleteResources(e.target.checked)}>同时删除 K8s 集群中该环境的资源（命名空间及其中的服务）</Checkbox>
+    </Modal>
   );
 }

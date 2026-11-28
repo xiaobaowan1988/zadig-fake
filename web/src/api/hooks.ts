@@ -26,8 +26,9 @@ export const useEnvDetail = (p: string, name: string, production: boolean) =>
     refetchInterval: 10_000,
   });
 
-export const useServicePods = (p: string, env: string, service: string, production: boolean) =>
+export const useServicePods = (p: string, env: string, service: string, production: boolean, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ["pods", p, env, service, production],
     queryFn: () => api<ServicePods>(`/environments${prod(production)}/${env}/service/${service}/pods${q(p)}`),
     refetchInterval: 5_000,
@@ -123,7 +124,8 @@ export const useUpdateEnvInfo = (p: string) =>
 export function useDeleteEnv(p: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { env: string; production: boolean }) => api(`/environments${prod(v.production)}/${v.env}${q(p)}`, { method: "DELETE", json: {} }),
+    // isDelete 是服务端必填的布尔查询参数：true 同时删除集群里的命名空间和资源，false 只从 Zadig 里移除
+    mutationFn: (v: { env: string; production: boolean; deleteResources: boolean }) => api(`/environments${prod(v.production)}/${v.env}${q(p, `&isDelete=${v.deleteResources}`)}`, { method: "DELETE", json: {} }),
     // 环境已不存在：只刷新列表，不刷新它的详情（否则会再请求一次得到 404）
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["envs", p] }); },
   });
@@ -199,13 +201,13 @@ function useWorkflowWrite<T>(p: string, fn: (v: T) => Promise<unknown>, after?: 
   });
 }
 /** 保存工作流：请求体是内部 WorkflowV4 模型（name/display_name/project/stages…），不是 OpenAPI 详情的字段名 */
-export interface SaveWorkflow { key: string; displayName: string; description: string; params: unknown[]; stages: unknown[]; isNew: boolean }
+export interface SaveWorkflow { key: string; displayName: string; description: string; params: unknown[]; stages: unknown[]; isNew: boolean; concurrencyLimit: number }
 export function useSaveWorkflow(p: string) {
   const qc = useQueryClient();
   return useWorkflowWrite(p, (v: SaveWorkflow) =>
     api(v.isNew ? `/workflows/custom${q(p)}` : `/workflows/custom/${v.key}${q(p)}`, {
       method: v.isNew ? "POST" : "PUT",
-      json: { name: v.key, display_name: v.displayName, project: p, description: v.description, params: v.params, stages: v.stages },
+      json: { name: v.key, display_name: v.displayName, project: p, description: v.description, concurrency_limit: v.concurrencyLimit, params: v.params, stages: v.stages },
     }), (v) => qc.invalidateQueries({ queryKey: ["wf-detail", p, v.key] }));
 }
 export const useDeleteWorkflow = (p: string) =>

@@ -82,4 +82,4 @@ export interface WorkflowView { name: string; project_key: string; update_time: 
 export interface EditJob { name: string; type: string; spec: unknown; [k: string]: unknown }
 export interface EditStage { name: string; parallel?: boolean; jobs: EditJob[] }
 export interface EditParam { name: string; description?: string; type: string; value?: string; choice_option?: string[] }
-export interface WorkflowDetailFull extends WorkflowDetail { project_key?: string; params?: EditParam[]; stages?: EditStage[] }
+export interface WorkflowDetailFull extends WorkflowDetail { project_key?: string; concurrency_limit?: number; params?: EditParam[]; stages?: EditStage[] }

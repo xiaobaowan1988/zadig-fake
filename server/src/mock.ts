@@ -53,7 +53,7 @@ const yamlOf = (s: MockSvc) =>
   s.containers.map((c) => `      - name: ${c.name}\n        image: ${c.image}\n`).join("");
 
 /** 工作流：保存成 OpenAPIWorkflowV4Detail 的形状（workflow_key/workflow_name/stages[].jobs[]） */
-interface MockWf { workflow_key: string; workflow_name: string; description: string; update_by: string; update_time: number; type: string; params: unknown[]; stages: { name: string; parallel?: boolean; jobs: { name: string; type: string; spec: unknown }[] }[] }
+interface MockWf { concurrency_limit?: number; workflow_key: string; workflow_name: string; description: string; update_by: string; update_time: number; type: string; params: unknown[]; stages: { name: string; parallel?: boolean; jobs: { name: string; type: string; spec: unknown }[] }[] }
 const stg = (name: string, jobs: [string, string][] = []) => ({ name, jobs: jobs.map(([n, t]) => ({ name: n, type: t, spec: {} })) });
 const workflows: MockWf[] = [
   { workflow_key: "build-and-deploy", workflow_name: "构建并部署", description: "", update_by: "admin", update_time: hoursAgo(72), type: "custom", params: [],
@@ -231,7 +231,11 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
     const e = findEnv(r[0], production);
     if (!e) return nf("env not found");
     if (method === "GET" && r.length === 1) return ok(envBody(e));
-    if (method === "DELETE" && r.length === 1) { envs.splice(envs.indexOf(e), 1); return ok({}); }
+    if (method === "DELETE" && r.length === 1) {
+      // 与真实服务端一致：isDelete 必填且必须是布尔值，否则 400（code 6096）
+      if (query.isDelete !== "true" && query.isDelete !== "false") return { status: 400, data: { code: 6096, description: `strconv.ParseBool: parsing "${query.isDelete ?? ""}": invalid syntax`, message: "删除对象资源失败", type: "error" } };
+      envs.splice(envs.indexOf(e), 1); return ok({});
+    }
     if (method === "PUT" && r.length === 1) {
       if (body?.registry_id) e.brief.registry_id = body.registry_id;
       if (body?.env_name !== undefined) e.brief.envName = body.env_name;
@@ -284,14 +288,16 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
     // 创建/更新/删除：请求体是内部 WorkflowV4 模型（name/display_name/project/stages...）
     if (method === "POST" && seg.length === 2) {
       if (!body?.name || !body?.project) return bad("name and project are required");
+      // 与真实服务端一致：基础版（无许可证）并发只支持开关，即 -1 或 1，否则 400（code 7050）
+      if (body.concurrency_limit !== -1 && body.concurrency_limit !== 1) return { status: 400, data: { code: 7050, description: "基础版工作流并发只支持开关，不支持数量", extra: {}, message: "用户许可证不可用，请检查许可证后重试", type: "error" } };
       if (workflows.some((w) => w.workflow_key === body.name)) return bad("workflow already exists");
-      workflows.push({ workflow_key: body.name, workflow_name: body.display_name || body.name, description: body.description ?? "", update_by: "mock", update_time: nowSec(), type: "custom", params: body.params ?? [], stages: body.stages ?? [] });
+      workflows.push({ workflow_key: body.name, workflow_name: body.display_name || body.name, description: body.description ?? "", update_by: "mock", update_time: nowSec(), type: "custom", concurrency_limit: body.concurrency_limit, params: body.params ?? [], stages: body.stages ?? [] });
       tasks[body.name] = []; return ok({});
     }
     if (method === "PUT" && seg.length === 3) {
       const w = workflows.find((x) => x.workflow_key === name);
       if (!w) return nf("workflow not found");
-      Object.assign(w, { workflow_name: body.display_name || w.workflow_name, description: body.description ?? "", params: body.params ?? [], stages: body.stages ?? [], update_time: nowSec() }); return ok({});
+      Object.assign(w, { concurrency_limit: body.concurrency_limit ?? w.concurrency_limit, workflow_name: body.display_name || w.workflow_name, description: body.description ?? "", params: body.params ?? [], stages: body.stages ?? [], update_time: nowSec() }); return ok({});
     }
     if (method === "DELETE" && seg.length === 2) {
       const i = workflows.findIndex((x) => x.workflow_key === query.workflowKey);
@@ -300,7 +306,7 @@ export function mockHandle(method: string, path: string, body: any, query: Recor
     }
     if (method === "GET" && seg[3] === "detail") {
       const w = workflows.find((x) => x.workflow_key === name);
-      return w ? ok({ workflow_key: w.workflow_key, workflow_name: w.workflow_name, project_key: "demo", description: w.description, params: w.params, stages: w.stages }) : nf("workflow not found");
+      return w ? ok({ workflow_key: w.workflow_key, workflow_name: w.workflow_name, project_key: "demo", description: w.description, params: w.params, stages: w.stages, concurrency_limit: w.concurrency_limit ?? 1 }) : nf("workflow not found");
     }
     if (method === "GET" && seg[3] === "tasks") {
       const list = (tasks[name] ?? []).map((t) => ({ ...t, workflow_key: name }));

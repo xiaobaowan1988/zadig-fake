@@ -27,6 +27,14 @@ Zadig 的网关对 API Token 和登录 Token 一视同仁（见 `pkg/microservic
 
 BFF 对两类接口都用**精确的白名单**（方法 + 路径），其余一律 403，见 `server/src/index.ts`。
 
+## 验证情况
+
+- **mock 模式**：浏览器端到端测试，覆盖全部页面和操作。
+- **假上游**：BFF 的真实代理路径（Token、查询串、请求体、错误透传、内部接口映射、SSE 流式、WebSocket）。
+- **真实 Zadig**：本机真实 aslan + user + K8s 集群，浏览器 → BFF → aslan → 集群，并用 `kubectl` 核对结果，
+  见 [test/real-zadig/](test/real-zadig/README.md)。这一步发现并修掉了 9 个问题。
+- **没有验证**：构建类 job（需要构建镜像和对象存储）、Helm 项目、需要许可证的功能、生产环境。
+
 ## 不覆盖的功能
 
 「测试」「代码扫描」在 OpenAPI 里没有列表接口，页面只能按名称查询。

@@ -1,9 +1,10 @@
 import { Table, Tabs, Tag } from "antd";
 import { useQueries } from "@tanstack/react-query";
 import { api } from "../api/client";
+import ServiceImages from "./ServiceImages";
 import { useEnvCfgs } from "../api/hooks";
 import type { CfgType, EnvDetail, EnvCfgBrief, PodInfo, ServicePods } from "../api/types";
-import { age, fmtTime } from "../lib/format";
+import { age, fmtTime, svcStatusClass } from "../lib/format";
 
 const prod = (p: boolean) => (p ? "/production" : "");
 
@@ -35,8 +36,8 @@ export default function ResourceView({ project, env, production, detail }: { pro
     <Tabs items={[
       { key: "wl", label: "工作负载", children: (
         <Table size="small" rowKey="service_name" className="zd-table" dataSource={services} pagination={false}
-          columns={[{ title: "名称", dataIndex: "service_name" }, { title: "状态", dataIndex: "status", render: (s) => <span className={`zd-status ${s === "Running" ? "" : "warn"}`}>{s}</span> },
-            { title: "容器", render: (_, s) => s.containers.map((c) => <div key={c.name}>{c.name}: {c.image.split("/").pop()}</div>) }]} />) },
+          columns={[{ title: "名称", dataIndex: "service_name" }, { title: "状态", dataIndex: "status", render: (s) => <span className={`zd-status ${svcStatusClass(s)}`}>{s}</span> },
+            { title: "镜像", render: (_, s) => <ServiceImages project={project} env={env} production={production} svc={s} /> }]} />) },
       { key: "pod", label: "容器组", children: (
         <Table size="small" rowKey="pod_name" className="zd-table" loading={podQs.some((q) => q.isLoading)} dataSource={pods} pagination={false}
           columns={[{ title: "名称", dataIndex: "pod_name" }, { title: "状态", dataIndex: "status" }, { title: "IP", dataIndex: "ip" },

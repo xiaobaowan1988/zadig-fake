@@ -55,7 +55,7 @@ function BuildPanel({ st, registries, onChange }: { st: Extract<JobState, { kind
           <Select style={{ flex: 1 }} placeholder="选择镜像仓库" value={st.registry || undefined} onChange={(registry) => onChange({ ...st, registry })}
             options={registries.map((r) => ({ value: registryValue(r), label: `${registryValue(r)}${r.is_default ? "（默认）" : ""}  ·  ${r.provider}` }))} />
         ) : (
-          <Input placeholder="获取仓库列表失败，请手填：地址/命名空间" value={st.registry} onChange={(e) => onChange({ ...st, registry: e.target.value })} />
+          <Input placeholder="该项目没有可用的镜像仓库（需在 Zadig 系统设置里为项目启用），可手填：地址/命名空间" value={st.registry} onChange={(e) => onChange({ ...st, registry: e.target.value })} />
         )}
       </Space.Compact>
       {st.svcs.length === 0 && <Typography.Text type="secondary">该构建 job 没有可选服务。</Typography.Text>}

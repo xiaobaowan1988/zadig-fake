@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Card, Checkbox, Input, Select, Skeleton, Space, Typography, message } from "antd";
+import { Alert, Button, Card, Checkbox, Input, Select, Skeleton, Space, Switch, Typography, message } from "antd";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useSaveWorkflow, useWorkflowDetail } from "../api/hooks";
 import type { EditJob, EditParam } from "../api/types";
@@ -25,12 +25,14 @@ export default function WorkflowEditor({ project }: { project: string }) {
   const save = useSaveWorkflow(project);
   const [key, setKey] = useState(""), [displayName, setDisplayName] = useState(""), [desc, setDesc] = useState("");
   const [params, setParams] = useState<EditParam[]>([]);
+  // 并发运行：基础版只接受 -1（允许并发）或 1（串行），其它值是专业版的并发数量。0 / 缺省按 1 处理，否则服务端会拒绝
+  const [limit, setLimit] = useState(1);
   const [stages, setStages] = useState<StageDraft[]>([{ name: "构建", parallel: false, jobs: [] }]);
   const [errors, setErrors] = useState<string[]>([]);
 
   useEffect(() => {
     const d = detail.data; if (isNew || !d) return;
-    setKey(d.workflow_key); setDisplayName(d.workflow_name); setDesc(d.description ?? ""); setParams((d.params ?? []).map((p) => ({ ...p })));
+    setKey(d.workflow_key); setDisplayName(d.workflow_name); setDesc(d.description ?? ""); setLimit(d.concurrency_limit ? d.concurrency_limit : 1); setParams((d.params ?? []).map((p) => ({ ...p })));
     setStages((d.stages ?? []).map((s) => ({ name: s.name, parallel: !!s.parallel, jobs: (s.jobs ?? []).map((j) => ({ raw: j, name: j.name, type: j.type, specText: JSON.stringify(j.spec ?? {}, null, 2) })) })));
   }, [detail.data, isNew]);
 
@@ -60,7 +62,7 @@ export default function WorkflowEditor({ project }: { project: string }) {
     const ps = params.filter((p) => p.name.trim());
     if (new Set(ps.map((p) => p.name)).size !== ps.length) errs.push("全局参数名称重复");
     setErrors(errs); if (errs.length) return;
-    save.mutate({ key, displayName: displayName.trim(), description: desc, params: ps, stages: outStages, isNew },
+    save.mutate({ key, displayName: displayName.trim(), description: desc, params: ps, stages: outStages, isNew, concurrencyLimit: limit },
       { onSuccess: () => { message.success(isNew ? "工作流已创建" : "工作流已保存"); nav("/workflows"); }, onError: (e) => message.error(String(e)) });
   };
 
@@ -74,6 +76,11 @@ export default function WorkflowEditor({ project }: { project: string }) {
           <Space.Compact style={{ width: "100%" }}><Input readOnly style={{ width: 110 }} value="工作流名称" /><Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="支持中文，项目内唯一" /></Space.Compact>
           <Space.Compact style={{ width: "100%" }}><Input readOnly style={{ width: 110 }} value="工作流标识" /><Input value={key} disabled={!isNew} onChange={(e) => setKey(e.target.value)} placeholder="小写字母、数字、中划线；创建后不可修改" /></Space.Compact>
           <Input.TextArea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="描述" />
+          <Space>
+            <span>并发运行</span>
+            <Switch checked={limit !== 1} onChange={(on) => setLimit(on ? -1 : 1)} />
+            <Typography.Text type="secondary">{limit > 1 ? `当前并发上限 ${limit}（专业版设置）` : limit === -1 ? "同一工作流的多个任务可以同时运行" : "关闭时同一工作流的任务排队串行执行"}</Typography.Text>
+          </Space>
         </Space>
       </Card>
 

@@ -6,6 +6,8 @@ const PORT = Number(process.env.PORT ?? 8080);
 const BASE = (process.env.ZADIG_BASE_URL ?? "").replace(/\/+$/, "");
 const TOKEN = process.env.ZADIG_API_TOKEN ?? "";
 const MOCK = !BASE;
+// 没有网关、直接连 aslan 时（本地测试）设为 true：网关会把 /api/aslan/<模块> 改写成 /api/<模块>，直连时要自己去掉 aslan
+const DIRECT_ASLAN = process.env.ZADIG_DIRECT_ASLAN === "true";
 
 // 只放行：环境和流水线两类 OpenAPI，外加几个只读（GET）接口：镜像仓库、集群、服务列表、构建列表、版本列表、Pod 日志流、测试/代码扫描查询。其他一律拒绝
 const ALLOW = /^\/(environments|workflows)(\/|$)/;
@@ -66,7 +68,7 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   // 客户端中途断开（如关闭日志流）时中止上游请求。注意不能用 req 的 close：Node 里请求体读完它就会触发，会误杀所有带 body 的请求
   res.on("close", () => { if (!res.writableFinished) ac.abort(); });
   try {
-    const upstream = await fetch(`${BASE}${internal ? "/api" : "/openapi"}${path}${qs}`, {
+    const upstream = await fetch(`${BASE}${internal ? "/api" + (DIRECT_ASLAN ? path.replace(/^\/aslan/, "") : path) : "/openapi" + path}${qs}`, {
       method: req.method,
       headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
       body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),

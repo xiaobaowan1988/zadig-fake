@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Dropdown, Input, Modal, Table, Tag, Tooltip, message } from "antd";
+import { Alert, Button, Dropdown, Input, Table, Tag, Tooltip, message } from "antd";
 import { CloudOutlined, CloudUploadOutlined, DownOutlined, EditOutlined, FileTextOutlined, ReloadOutlined, SearchOutlined, StarOutlined, UploadOutlined, AppstoreOutlined, PlusOutlined } from "@ant-design/icons";
-import { useDeleteEnv, useEnvDetail, useEnvs, useRegistries, useRestartService, useShareEnv } from "../api/hooks";
+import { useEnvDetail, useEnvs, useRegistries, useRestartService, useShareEnv } from "../api/hooks";
 import type { CfgType, EnvService } from "../api/types";
-import { ENV_STATUS, fmtTime } from "../lib/format";
+import { envStatus, fmtTime, isRunning, isSleeping, svcStatusClass } from "../lib/format";
+import ServiceImages from "../components/ServiceImages";
 import { CreateEnvModal, EnvCfgModal, GlobalVarsModal, ManageServicesModal, RegistryModal } from "../components/EnvModals";
 import ResourceView from "../components/ResourceView";
-import { OperationLogDrawer, SleepModal } from "../components/EnvExtraModals";
+import { DeleteEnvModal, OperationLogDrawer, SleepModal } from "../components/EnvExtraModals";
 
 const CFG_TYPES: CfgType[] = ["Ingress", "ConfigMap", "Secret", "PVC"];
 
@@ -19,8 +20,8 @@ export default function EnvPage({ project }: { project: string }) {
   const regs = useRegistries(project, true);
   const [kw, setKw] = useState("");
   const [view, setView] = useState<"service" | "resource">("service");
-  const [modal, setModal] = useState<null | { k: "vars" } | { k: "registry" } | { k: "manage"; mode: "add" | "update" | "delete"; svc?: string } | { k: "cfg"; type: CfgType } | { k: "create"; production: boolean } | { k: "sleep" } | { k: "oplog" }>(null);
-  const restart = useRestartService(project), del = useDeleteEnv(project), share = useShareEnv(project);
+  const [modal, setModal] = useState<null | { k: "vars" } | { k: "registry" } | { k: "manage"; mode: "add" | "update" | "delete"; svc?: string } | { k: "cfg"; type: CfgType } | { k: "create"; production: boolean } | { k: "sleep" } | { k: "oplog" } | { k: "delete" }>(null);
+  const restart = useRestartService(project), share = useShareEnv(project);
 
   const list = envs.data ?? [];
   const cur = list.find((e) => e.env_key === name) ?? list[0];
@@ -28,9 +29,9 @@ export default function EnvPage({ project }: { project: string }) {
 
   const reg = regs.data?.find((r) => r.registry_id === detail.data?.registry_id);
   const services = useMemo(() => (detail.data?.services ?? []).filter((s) => s.service_name.includes(kw.trim())), [detail.data, kw]);
-  const running = (detail.data?.services ?? []).filter((s) => s.status === "Running").length;
+  const running = (detail.data?.services ?? []).filter((s) => isRunning(s.status)).length;
   const total = detail.data?.services?.length ?? 0;
-  const [stText, stKind] = ENV_STATUS[detail.data?.status ?? ""] ?? [detail.data?.status ?? "-", "mute" as const];
+  const [stText, stKind] = envStatus(detail.data?.status);
 
   if (envs.error) return <Alert type="error" message={String(envs.error)} />;
   const createMenu = {
@@ -46,10 +47,6 @@ export default function EnvPage({ project }: { project: string }) {
   const doRestart = (s: EnvService) =>
     restart.mutate({ env: cur!.env_key, service: s.service_name, production }, { onSuccess: () => message.success(`已重启 ${s.service_name}`), onError: (e) => message.error(String(e)) });
   const shared = !!detail.data?.shared;
-  const confirmDelete = () => Modal.confirm({
-    title: `删除环境 ${cur!.env_key}`, content: "环境删除后不可恢复，其中的服务和资源将一并删除。", okText: "删除", okButtonProps: { danger: true }, cancelText: "取消",
-    onOk: () => del.mutateAsync({ env: cur!.env_key, production }).then(() => { message.success("环境已删除"); nav("/envs"); }, (e) => { message.error(String(e)); }),
-  });
   const common = { project, env: cur?.env_key ?? "", production, onClose: () => setModal(null) };
 
   return (
@@ -82,7 +79,7 @@ export default function EnvPage({ project }: { project: string }) {
               { key: "share", label: shared ? "关闭自测模式" : "开启自测模式", disabled: production },
               { key: "sleep", label: "睡眠与唤醒" },
               { key: "del", label: "删除环境", danger: true }],
-              onClick: ({ key }) => key === "del" ? confirmDelete() : key === "sleep" ? setModal({ k: "sleep" })
+              onClick: ({ key }) => key === "del" ? setModal({ k: "delete" }) : key === "sleep" ? setModal({ k: "sleep" })
                 : key === "share" && share.mutate({ env: cur!.env_key, enable: !shared }, { onSuccess: () => message.success(shared ? "已关闭自测模式" : "已开启自测模式"), onError: (e) => message.error(String(e)) }) }}>
               <Button>更多 <DownOutlined /></Button></Dropdown>
           </div>
@@ -100,8 +97,8 @@ export default function EnvPage({ project }: { project: string }) {
         <Table<EnvService> className="zd-table" rowKey="service_name" loading={detail.isLoading} dataSource={services} pagination={false}
           columns={[
             { title: "服务名称", dataIndex: "service_name", width: "22%", render: (n, s) => <Link className="zd-svc-link" to={svcLink(s)}><AppstoreOutlined /> {n}</Link> },
-            { title: <>状态({running}/{total})</>, width: "16%", render: (_, s) => <span className={`zd-status ${s.status === "Running" ? "" : s.status === "Unstable" ? "warn" : "mute"}`}>{s.status}</span> },
-            { title: "镜像", width: "34%", render: (_, s) => s.containers.map((c) => <div key={c.name} style={{ lineHeight: 1.7 }}>{c.image.split("/").pop()}</div>) },
+            { title: <>状态({running}/{total})</>, width: "16%", render: (_, s) => <span className={`zd-status ${svcStatusClass(s.status)}`}>{s.status}</span> },
+            { title: "镜像", width: "34%", render: (_, s) => <ServiceImages project={project} env={cur!.env_key} production={production} svc={s} /> },
             { title: "服务入口", width: "14%", render: () => "N/A" },
             { title: "操作", render: (_, s) => (
               <span className="zd-icons">
@@ -117,8 +114,9 @@ export default function EnvPage({ project }: { project: string }) {
       <ManageServicesModal {...common} open={modal?.k === "manage"} mode={modal?.k === "manage" ? modal.mode : "add"} detail={detail.data} presetService={modal?.k === "manage" ? modal.svc : undefined} />
       <EnvCfgModal {...common} open={modal?.k === "cfg"} type={modal?.k === "cfg" ? modal.type : "ConfigMap"} />
       <CreateEnvModal project={project} production={modal?.k === "create" && modal.production} open={modal?.k === "create"} onClose={() => setModal(null)} onCreated={(n) => nav(`/envs/${n}`)} />
-      <SleepModal {...common} open={modal?.k === "sleep"} sleeping={detail.data?.status === "Sleeping"} />
+      <SleepModal {...common} open={modal?.k === "sleep"} sleeping={isSleeping(detail.data?.status)} />
       <OperationLogDrawer {...common} open={modal?.k === "oplog"} />
+      <DeleteEnvModal {...common} open={modal?.k === "delete"} onDeleted={() => nav("/envs")} />
     </>
   );
 }

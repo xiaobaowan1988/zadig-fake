@@ -18,8 +18,19 @@ export function duration(seconds: number): string {
   return `${m}m ${Math.round(seconds - m * 60)}s`;
 }
 
-/** 环境状态的中文（文档：创建中/更新中/删除中/正在运行/运行不稳定） */
-export const ENV_STATUS: Record<string, [string, "ok" | "warn" | "bad" | "mute"]> = {
-  Running: ["正在运行", "ok"], Unstable: ["运行不稳定", "warn"], Creating: ["创建中", "mute"], Updating: ["更新中", "mute"],
-  Deleting: ["删除中", "mute"], Sleeping: ["已睡眠", "mute"], Error: ["异常", "bad"], Unknown: ["未知", "mute"],
+export type StatusKind = "ok" | "warn" | "bad" | "mute";
+
+/**
+ * 环境状态（真实 Zadig 的取值：success / failed / creating / updating / deleting / unknown，以及 Unstable / Sleeping），
+ * 中文名取自文档：创建中/更新中/删除中/正在运行/运行不稳定。统一按小写匹配。
+ */
+const ENV_STATUS: Record<string, [string, StatusKind]> = {
+  success: ["正在运行", "ok"], running: ["正在运行", "ok"], unstable: ["运行不稳定", "warn"], creating: ["创建中", "mute"],
+  updating: ["更新中", "mute"], deleting: ["删除中", "mute"], failed: ["异常", "bad"], error: ["异常", "bad"], sleeping: ["已睡眠", "mute"], unknown: ["未知", "mute"],
 };
+export const envStatus = (s?: string): [string, StatusKind] => ENV_STATUS[(s ?? "").toLowerCase()] ?? [s || "-", "mute"];
+export const isSleeping = (s?: string) => (s ?? "").toLowerCase() === "sleeping";
+
+/** 服务状态：环境详情里是小写的 running，Pod 接口里是 Running，统一忽略大小写 */
+export const isRunning = (s?: string) => (s ?? "").toLowerCase() === "running";
+export const svcStatusClass = (s?: string) => (isRunning(s) ? "" : (s ?? "").toLowerCase() === "unstable" ? "warn" : "mute");
