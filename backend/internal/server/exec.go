@@ -60,7 +60,7 @@ func (s *Server) execDeploy(ctx context.Context, tc *TaskCtx, job map[string]any
 			if fromJob {
 				image = tc.output(src, svc, module)
 				if image == "" {
-					return nil, fmt.Errorf("upstream job %q did not produce an image for %s/%s (zadig-lite builds an image only when the build has a docker build step)", src, svc, module)
+					return nil, fmt.Errorf("upstream job %q did not produce an image for %s/%s (its build needs a docker build step)", src, svc, module)
 				}
 			}
 			if image == "" {
@@ -213,9 +213,6 @@ func (s *Server) execBuild(ctx context.Context, tc *TaskCtx, jobName string, job
 		if err != nil {
 			return nil, err
 		}
-		if b.DockerBuild != nil {
-			return nil, fmt.Errorf("build %q has a docker build step, which zadig-lite does not support yet (builds that run scripts and use the cache work)", b.Name)
-		}
 		if b.ScriptType != "shell" {
 			return nil, fmt.Errorf("script type %q is not supported", b.ScriptType)
 		}
@@ -247,14 +244,59 @@ func (s *Server) execBuild(ctx context.Context, tc *TaskCtx, jobName string, job
 			rm, _ := rv.(map[string]any)
 			pj.Repos = append(pj.Repos, repoFromMap(rm))
 		}
+		if b.DockerBuild != nil {
+			plan, err := s.dockerPlanFor(tc, sp, b, svc, module)
+			if err != nil {
+				return nil, err
+			}
+			pj.Docker, pj.Env["IMAGE"] = plan, plan.Image
+		}
 		s.addSystemEnv(pj, tc)
 		logf("Start build %s/%s with build config %s.", svc, module, b.Name)
 		if err := s.runPodJob(ctx, tc, pj, logf, raw); err != nil {
 			return nil, err
 		}
 		summary["service_name"], summary["service_module"] = svc, module
+		if pj.Docker != nil {
+			summary["image"] = pj.Docker.Image
+			tc.setOutput(jstr(job, "name"), svc, module, pj.Docker.Image)
+		}
 	}
 	return summary, nil
+}
+
+// dockerPlanFor 算出要推送的镜像名：<仓库地址>/<命名空间>/<镜像名>:<时间戳>-<任务ID>-<工作流>。
+func (s *Server) dockerPlanFor(tc *TaskCtx, sp map[string]any, b *Build, svc, module string) (*dockerPlan, error) {
+	var reg Registry
+	if ok, _ := s.DB.Get("registry", jstr(sp, "docker_registry_id"), &reg); !ok {
+		return nil, fmt.Errorf("image registry of the build job is not found")
+	}
+	imgName := module
+	if sv, err := s.getService(tc.Project, svc, false); err == nil {
+		cbs, _ := containersOf(sv.Yaml)
+		for _, cb := range cbs {
+			if cb.Name == module && cb.ImageName != "" {
+				imgName = cb.ImageName
+			}
+		}
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(reg.Address, "https://"), "http://"), "/")
+	path := host
+	if reg.Namespace != "" {
+		path += "/" + reg.Namespace
+	}
+	tag := fmt.Sprintf("%s-%d-%s", time.Now().Format("20060102150405"), tc.TaskID, tc.WfKey)
+	d := b.DockerBuild
+	df := jstr(d, "docker_file")
+	if df == "" {
+		df = "Dockerfile"
+	}
+	wd := jstr(d, "work_dir")
+	if wd == "" {
+		wd = "."
+	}
+	return &dockerPlan{Image: path + "/" + imgName + ":" + tag, Host: host, User: reg.AccessKey, Pass: reg.SecretKey, WorkDir: wd, DockerFile: df,
+		BuildArgs: jstr(d, "build_args"), Insecure: !reg.EnableTLS && strings.HasPrefix(reg.Address, "http://") || !reg.EnableTLS && !strings.HasPrefix(reg.Address, "https://")}, nil
 }
 
 func (s *Server) execFreestyle(ctx context.Context, tc *TaskCtx, jobName string, job map[string]any, logf logFn, raw func(string)) (map[string]any, error) {
@@ -297,9 +339,14 @@ func repoFromMap(m map[string]any) RepoInput {
 	r := RepoInput{CodeHostName: jstr(m, "codehost_name"), RepoNamespace: jstr(m, "repo_namespace"), RepoName: jstr(m, "repo_name"), Branch: jstr(m, "branch"), Tag: jstr(m, "tag"),
 		CommitID: jstr(m, "commit_id"), RemoteName: jstr(m, "remote_name"), CheckoutPath: jstr(m, "checkout_path"), Address: jstr(m, "address")}
 	r.EnableCommit, _ = m["enable_commit"].(bool)
-	for _, p := range asList(m["prs"]) {
-		if f, ok := p.(float64); ok {
-			r.PRs = append(r.PRs, int(f))
+	switch ps := m["prs"].(type) {
+	case []int:
+		r.PRs = ps
+	case []any:
+		for _, p := range ps {
+			if f, ok := p.(float64); ok {
+				r.PRs = append(r.PRs, int(f))
+			}
 		}
 	}
 	return r
@@ -324,6 +371,13 @@ type podJob struct {
 	Timeout                              time.Duration
 	CacheDir, CacheKey                   string
 	Resources                            map[string]any
+	Docker                               *dockerPlan
+}
+
+// dockerPlan 描述构建完成后的镜像构建与推送（通过 Pod 里的 dind 边车完成）。
+type dockerPlan struct {
+	Image, Host, User, Pass, WorkDir, DockerFile, BuildArgs string
+	Insecure                                                bool
 }
 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -351,27 +405,35 @@ fi
 `, shQuote(cacheGet))
 		}
 	}
-	for _, r := range pj.Repos {
+	for i, r := range pj.Repos {
 		dir := r.CheckoutPath
 		if dir == "" {
 			dir = r.RepoName
 		}
-		if r.Address == "" {
-			return "", fmt.Errorf("repo %q has no git address (zadig-lite has no code host integration: set the repo's \"address\")", r.RepoName)
-		}
-		if len(r.PRs) > 0 {
-			return "", fmt.Errorf("pull request checkout is not supported (repo %q)", r.RepoName)
+		auth := ""
+		if r.Auth != "" {
+			auth = fmt.Sprintf(`-c http.extraHeader="Authorization: Basic $ZLITE_GIT_AUTH_%d" `, i)
 		}
 		fmt.Fprintf(&b, "log %s\n", shQuote("Start git clone "+r.RepoName+"."))
-		switch {
-		case r.EnableCommit:
-			fmt.Fprintf(&b, "git clone %s %s && git -C %s checkout %s || exit 1\n", shQuote(r.Address), shQuote(dir), shQuote(dir), shQuote(r.CommitID))
-		case r.Tag != "":
-			fmt.Fprintf(&b, "git clone --depth 1 --branch %s %s %s || exit 1\n", shQuote(r.Tag), shQuote(r.Address), shQuote(dir))
-		case r.Branch != "":
-			fmt.Fprintf(&b, "git clone --depth 1 --branch %s %s %s || exit 1\n", shQuote(r.Branch), shQuote(r.Address), shQuote(dir))
-		default:
-			fmt.Fprintf(&b, "git clone --depth 1 %s %s || exit 1\n", shQuote(r.Address), shQuote(dir))
+		depth := "--depth 1 "
+		if r.EnableCommit || len(r.PRs) > 0 {
+			depth = ""
+		}
+		ref := r.Branch
+		if r.Tag != "" {
+			ref = r.Tag
+		}
+		branchOpt := ""
+		if ref != "" && !r.EnableCommit {
+			branchOpt = "--branch " + shQuote(ref) + " "
+		}
+		fmt.Fprintf(&b, "git %sclone %s%s%s %s || exit 1\n", auth, depth, branchOpt, shQuote(r.Address), shQuote(dir))
+		if r.EnableCommit && r.CommitID != "" {
+			fmt.Fprintf(&b, "git -C %s checkout %s || exit 1\n", shQuote(dir), shQuote(r.CommitID))
+		}
+		for _, n := range r.PRs {
+			fmt.Fprintf(&b, "log %s\ncd %s && git %sfetch origin %s:zlite-pr-%d && git -c user.name=zadig -c user.email=zadig@localhost merge --no-edit zlite-pr-%d || exit 1; cd /workspace\n",
+				shQuote(fmt.Sprintf("Merge PR #%d.", n)), shQuote(dir), auth, shQuote(prRef(r.HostType, n)), n, n)
 		}
 	}
 	b.WriteString(`echo "$ZLITE_SCRIPT_B64" | base64 -d > /tmp/zlite-script.sh
@@ -380,6 +442,29 @@ bash -e /tmp/zlite-script.sh 2>&1 | while IFS= read -r line; do echo "[$(date '+
 rc=${PIPESTATUS[0]}
 log "Script Execution ended."
 `)
+	if d := pj.Docker; d != nil {
+		args := ""
+		for _, f := range strings.Fields(d.BuildArgs) {
+			if strings.HasPrefix(f, "-") {
+				args += " " + shQuote(f)
+			} else {
+				args += " --build-arg " + shQuote(f)
+			}
+		}
+		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
+  export PATH=/zlite-tools:$PATH DOCKER_HOST=tcp://127.0.0.1:2375
+  log "Waiting for docker daemon."
+  for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 1; done
+  if ! docker info >/dev/null 2>&1; then log "docker daemon is not ready"; rc=1; else
+    log "Start docker build %[1]s."
+    if [ -n %[2]s ]; then echo %[3]s | docker login %[4]s -u %[2]s --password-stdin 2>&1 | sed 's/^/  /' || true; fi
+    ( cd %[5]s && docker build -f %[6]s -t %[1]s%[7]s . 2>&1 ) | sed 's/^/  /'; rc=${PIPESTATUS[0]}
+    if [ "$rc" -eq 0 ]; then log "Start docker push %[1]s."; docker push %[1]s 2>&1 | sed 's/^/  /'; rc=${PIPESTATUS[0]}; fi
+    [ "$rc" -eq 0 ] && log "Docker push ended." || log "docker build/push failed"
+  fi
+fi
+`, shQuote(d.Image), shQuote(d.User), shQuote(d.Pass), shQuote(d.Host), shQuote(d.WorkDir), shQuote(d.DockerFile), args)
+	}
 	if pj.CacheKey != "" && cachePut != "" {
 		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
   log "Start tar archive zadig-build-cache.tar.gz."
@@ -402,6 +487,14 @@ func (s *Server) runPodJob(ctx context.Context, tc *TaskCtx, pj *podJob, logf lo
 		}
 		if cachePut, err = s.Blob.PresignPut(ctx, pj.CacheKey, s.Cfg.S3PublicEndpoint, 3*time.Hour); err != nil {
 			return err
+		}
+	}
+	if err := s.resolveRepos(pj.Repos); err != nil {
+		return err
+	}
+	for i, r := range pj.Repos {
+		if r.Auth != "" {
+			pj.Env[fmt.Sprintf("ZLITE_GIT_AUTH_%d", i)] = r.Auth
 		}
 	}
 	script, err := pj.bootstrap(cacheGet, cachePut, logf)
@@ -447,6 +540,9 @@ func (s *Server) runPodJob(ctx context.Context, tc *TaskCtx, pj *podJob, logf lo
 				},
 			},
 		},
+	}
+	if pj.Docker != nil {
+		addDind(&job.Spec.Template.Spec, s.Cfg.DindImage, pj.Docker)
 	}
 	if _, err := s.K.CS.BatchV1().Jobs(ns).Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create job: %w", err)
@@ -590,4 +686,22 @@ func (s *Server) streamPodLogs(ctx context.Context, ns, pod string, raw func(str
 		st.Close()
 		return
 	}
+}
+
+// addDind 给 Pod 加一个 dind 边车（原生 sidecar，主容器结束后自动退出）和把 docker 客户端拷出来的初始化容器。
+func addDind(p *corev1.PodSpec, image string, d *dockerPlan) {
+	yes, always := true, corev1.ContainerRestartPolicyAlways
+	args := []string{}
+	if d.Insecure {
+		args = append(args, "--insecure-registry="+d.Host)
+	}
+	p.Volumes = append(p.Volumes, corev1.Volume{Name: "tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+	p.InitContainers = append(p.InitContainers,
+		corev1.Container{Name: "docker-cli", Image: image, Command: []string{"sh", "-c", "cp /usr/local/bin/docker /zlite-tools/docker"},
+			VolumeMounts: []corev1.VolumeMount{{Name: "tools", MountPath: "/zlite-tools"}}},
+		corev1.Container{Name: "dind", Image: image, RestartPolicy: &always, Args: args,
+			Env:             []corev1.EnvVar{{Name: "DOCKER_TLS_CERTDIR", Value: ""}},
+			SecurityContext: &corev1.SecurityContext{Privileged: &yes},
+			Resources:       corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}}})
+	p.Containers[0].VolumeMounts = append(p.Containers[0].VolumeMounts, corev1.VolumeMount{Name: "tools", MountPath: "/zlite-tools"})
 }

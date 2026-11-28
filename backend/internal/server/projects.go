@@ -128,6 +128,8 @@ type RepoInput struct {
 	CommitID      string `json:"commit_id"`
 	RemoteName    string `json:"remote_name"`
 	CheckoutPath  string `json:"checkout_path"`
+	HostType      string `json:"-"`
+	Auth          string `json:"-"`                 // base64(user:token)，由代码源解析得到
 	Address       string `json:"address,omitempty"` // git 地址（zadig-lite 没有代码源集成，直接给仓库 URL）
 }
 
