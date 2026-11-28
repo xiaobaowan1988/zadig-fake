@@ -6,12 +6,12 @@ export interface EnvBrief {
 }
 export interface Container { name: string; type?: string; image: string; image_name?: string }
 export interface Kv { key: string; value: string; type?: string; related_services?: string[]; options?: string[]; desc?: string }
-export interface EnvService { service_name: string; revision: number; deploy_strategy?: string; containers: Container[]; variable_kvs?: Kv[]; status: string; type: string }
+export interface EnvService { service_name: string; revision: number; deploy_strategy?: string; containers: Container[]; variable_kvs?: Kv[]; status: string; type: string; argo_app?: { name: string; sync_status: string; health_status: string; revision?: string; path: string } }
 /** GET /openapi/environments/:name */
 export interface EnvDetail {
   project_key: string; env_key: string; env_name?: string; update_by: string; update_time: number
   cluster_id: string; namespace: string; registry_id: string; status: string
-  global_variables: Kv[]; services: EnvService[]; shared?: boolean
+  global_variables: Kv[]; services: EnvService[]; shared?: boolean; deploy_mode?: string
 }
 export interface PodInfo {
   pod_name: string; status: string; pod_ready: boolean; containers_ready: boolean; create_time: number; ip: string

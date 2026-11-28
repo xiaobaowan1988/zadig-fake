@@ -32,6 +32,20 @@ S3_ENDPOINT=minio:9000 S3_AK=... S3_SK=... S3_BUCKET=zlite go run ./cmd/zlite
 - 阶段：并行/串行、人工执行（`manual_exec`，`/manual-exec`）、原生审批（`/task/approve`，需要人数、超时、拒绝）
 - 并发上限、取消、超时、重启后恢复
 
+## Argo CD 部署（GitOps）
+创建环境时带 `deploy_mode: "argocd"`（前端"部署方式"里选 Argo CD），这个环境里的服务就不再由 zadig-lite 直接下发，而是：
+1. 把渲染好的 YAML 提交到配置仓库的 `<项目>/<环境>/<服务>/manifests.yaml`
+2. 在 Argo CD 里为每个服务建一个 Application（`zl-<项目>-<环境>-<服务>`），指向这个目录，目标是环境的命名空间
+3. 触发同步（prune + ServerSideApply）并等它完成
+
+改镜像（含流水线的部署任务）、改变量、增删服务、删环境都走同样的路：改仓库 → 同步 / 删除 Application（级联删资源）。
+扩缩容、睡眠、重启仍直接改集群，Application 对副本数和 restartedAt 做了 `ignoreDifferences`，不会因此显示 OutOfSync。
+环境详情里每个服务多一个 `argo_app`（同步 / 健康状态）；另有 `GET /openapi/environments/:name/argocd` 和 `POST .../service/:svc/argocd/sync`。
+
+配置（环境变量）：`ZLITE_ARGOCD_SERVER`、`ZLITE_ARGOCD_TOKEN` 或 `ZLITE_ARGOCD_USER`/`ZLITE_ARGOCD_PASSWORD`、`ZLITE_ARGOCD_INSECURE`、`ZLITE_ARGOCD_NAMESPACE`(argocd)、
+`ZLITE_GITOPS_REPO`（Argo CD 拉取的地址）、`ZLITE_GITOPS_PUSH_URL`（zadig-lite 推送的地址，默认同上）、`ZLITE_GITOPS_BRANCH`(main)、`ZLITE_GITOPS_TOKEN`。
+限制：配置仓库要能被 Argo CD 匿名拉取，或先在 Argo CD 里登记凭据；ConfigMap/Secret 等"环境配置"仍直接下发，不进仓库。
+
 ## 与真实 Zadig 的差异
 - 镜像仓库对所有项目可见；没有 license 限制
 - 审批只做原生审批（不接飞书/钉钉/企微审批）；通知只做 webhook 类（没有邮件、飞书应用）

@@ -176,7 +176,7 @@ export function CreateEnvModal({ project, production, open, onClose, onCreated }
 
   const submit = async () => {
     const v = await form.validateFields();
-    create.mutate({ production, env: v.name, alias: v.alias, clusterId: v.cluster, namespace: v.namespace, registryId: v.registry, services: v.services ?? [], vars: vars.filter((k) => k.key.trim()) },
+    create.mutate({ production, env: v.name, alias: v.alias, clusterId: v.cluster, namespace: v.namespace, registryId: v.registry, deployMode: v.deployMode, services: v.services ?? [], vars: vars.filter((k) => k.key.trim()) },
       { onSuccess: () => { message.success("环境创建成功"); onCreated(v.name); onClose(); }, onError: fail });
   };
   return (
@@ -194,6 +194,9 @@ export function CreateEnvModal({ project, production, open, onClose, onCreated }
         <Form.Item label="K8s 命名空间" name="namespace" rules={[{ required: true, message: "请输入命名空间" }]}><Input /></Form.Item>
         <Form.Item label="镜像仓库" name="registry" rules={[{ required: true, message: "请选择镜像仓库" }]}>
           <Select loading={regs.isLoading} options={(regs.data ?? []).map((r) => ({ value: r.registry_id, label: `${r.address}/${r.namespace}${r.is_default ? "（默认）" : ""}` }))} />
+        </Form.Item>
+        <Form.Item label="部署方式" name="deployMode" initialValue="">
+          <Radio.Group options={[{ value: "", label: "直接部署" }, { value: "argocd", label: "Argo CD（GitOps）" }]} />
         </Form.Item>
         <Form.Item label="服务选择" name="services"><Select mode="multiple" loading={catalog.isLoading} options={(catalog.data ?? []).map((s) => ({ value: s.service_name, label: s.service_name }))} /></Form.Item>
         <Form.Item label="全局变量"><KvEditor value={vars} onChange={setVars} /></Form.Item>

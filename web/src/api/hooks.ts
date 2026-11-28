@@ -131,10 +131,10 @@ export function useDeleteEnv(p: string) {
   });
 }
 export const useCreateEnv = (p: string) =>
-  useEnvWrite(p, (v: { production: boolean; env: string; alias?: string; clusterId: string; namespace: string; registryId: string; services: string[]; vars: Kv[] }) =>
+  useEnvWrite(p, (v: { production: boolean; env: string; alias?: string; clusterId: string; namespace: string; registryId: string; services: string[]; vars: Kv[]; deployMode?: string }) =>
     api(`/environments${prod(v.production)}${q(p)}`, {
       method: "POST",
-      json: { production: v.production, project_key: p, env_key: v.env, env_name: v.alias, cluster_id: v.clusterId, namespace: v.namespace, registry_id: v.registryId, global_variables: v.vars, services: v.services.map((s) => ({ service_name: s })) },
+      json: { production: v.production, project_key: p, env_key: v.env, env_name: v.alias, cluster_id: v.clusterId, namespace: v.namespace, registry_id: v.registryId, deploy_mode: v.deployMode || undefined, global_variables: v.vars, services: v.services.map((s) => ({ service_name: s })) },
     }));
 export const useAddEnvServices = (p: string) =>
   useEnvWrite(p, (v: { env: string; production?: boolean; services: string[] }) =>

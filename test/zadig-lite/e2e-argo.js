@@ -1,0 +1,21 @@
+const { chromium } = require("playwright");
+const B = "http://localhost:5173";
+(async () => {
+  const b = await chromium.launch(); const pg = await (await b.newContext({ viewport: { width: 1480, height: 1000 } })).newPage(); global.__pg = pg;
+  const ok = (c, m) => { if (!c) throw new Error("FAIL " + m); console.log("ok  " + m); };
+  const btn = (n, s = pg) => s.getByRole("button", { name: new RegExp(n.split("").join("\\s*")) });
+  const modal = () => pg.locator(".ant-modal:visible").last();
+  const pick = async (sel, text) => { await sel.click(); await pg.waitForTimeout(450); await pg.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option").filter({ hasText: text }).first().click(); };
+  await pg.goto(B + "/envs"); await pg.locator(".zd-envtab", { hasText: "dev" }).waitFor({ timeout: 20000 });
+  await btn("新建环境").click(); await pg.getByRole("menuitem", { name: "测试环境" }).click(); await pg.waitForTimeout(800);
+  await modal().locator("input").first().fill("ui-argo");
+  await modal().locator("input[name=namespace], #namespace").first().fill("lite-ui-argo").catch(() => {});
+  await pick(modal().locator(".ant-form-item", { hasText: "K8s 集群" }).locator(".ant-select"), "local");
+  await modal().locator(".ant-radio-wrapper", { hasText: "Argo CD" }).click();
+  await btn("创建", modal()).click(); await pg.getByText("环境创建成功").waitFor({ timeout: 90000 });
+  await pg.locator(".zd-envtab", { hasText: "ui-argo" }).click();
+  await pg.locator(".zd-info").getByText("Argo CD").waitFor({ timeout: 20000 }); ok(true, "env page shows the Argo CD tag");
+  await pg.getByText("Synced").first().waitFor({ timeout: 30000 }); ok(await pg.getByText("Healthy").count() > 0, "service row shows Synced / Healthy");
+  await pg.screenshot({ path: "/tmp/argo-env.png" });
+  await b.close();
+})().catch(async (e) => { console.error(e.message.slice(0, 300)); await global.__pg.screenshot({ path: '/tmp/argo-fail.png' }); process.exit(1); });

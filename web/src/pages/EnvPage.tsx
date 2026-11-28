@@ -67,7 +67,7 @@ export default function EnvPage({ project }: { project: string }) {
           <div className="row"><span className="label">更新时间</span>{fmtTime(detail.data?.update_time, "YYYY-MM-DD HH:mm")}
             <span style={{ flex: 1 }} /><Tooltip title="变更记录"><FileTextOutlined style={{ color: "#0066ff", fontSize: 18, cursor: "pointer" }} onClick={() => setModal({ k: "oplog" })} /></Tooltip></div>
           <div className="row"><span className="label">K8s 命名空间</span>{detail.data?.namespace ?? "-"}</div>
-          <div className="row"><span className="label">环境状态</span>{stText}{stKind === "warn" && <Tag color="orange" style={{ marginLeft: 8 }}>{running}/{total}</Tag>}{shared && <Tag color="purple" style={{ marginLeft: 8 }}>自测模式</Tag>}</div>
+          <div className="row"><span className="label">环境状态</span>{stText}{stKind === "warn" && <Tag color="orange" style={{ marginLeft: 8 }}>{running}/{total}</Tag>}{shared && <Tag color="purple" style={{ marginLeft: 8 }}>自测模式</Tag>}{detail.data?.deploy_mode === "argocd" && <Tag color="orange" style={{ marginLeft: 8 }}>Argo CD</Tag>}</div>
           <div className="row"><span className="label">镜像仓库</span>{reg ? `${reg.address}/${reg.namespace}` : detail.data?.registry_id ?? "-"}{" "}
             <EditOutlined style={{ marginLeft: 8, color: "#0066ff", cursor: "pointer" }} onClick={() => setModal({ k: "registry" })} /></div>
           <div className="row zd-ops"><span className="label">基本操作</span>
@@ -97,7 +97,7 @@ export default function EnvPage({ project }: { project: string }) {
         <Table<EnvService> className="zd-table" rowKey="service_name" loading={detail.isLoading} dataSource={services} pagination={false}
           columns={[
             { title: "服务名称", dataIndex: "service_name", width: "22%", render: (n, s) => <Link className="zd-svc-link" to={svcLink(s)}><AppstoreOutlined /> {n}</Link> },
-            { title: <>状态({running}/{total})</>, width: "16%", render: (_, s) => <span className={`zd-status ${svcStatusClass(s.status)}`}>{s.status}</span> },
+            { title: <>状态({running}/{total})</>, width: "16%", render: (_, s) => <><span className={`zd-status ${svcStatusClass(s.status)}`}>{s.status}</span>{s.argo_app && <div style={{ marginTop: 4 }}><Tooltip title={`Application ${s.argo_app.name}（${s.argo_app.path}）`}><Tag color={s.argo_app.sync_status === "Synced" ? "green" : "orange"}>{s.argo_app.sync_status}</Tag><Tag color={s.argo_app.health_status === "Healthy" ? "green" : "orange"}>{s.argo_app.health_status}</Tag></Tooltip></div>}</> },
             { title: "镜像", width: "34%", render: (_, s) => <ServiceImages project={project} env={cur!.env_key} production={production} svc={s} /> },
             { title: "服务入口", width: "14%", render: () => "N/A" },
             { title: "操作", render: (_, s) => (
