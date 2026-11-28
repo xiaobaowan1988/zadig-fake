@@ -1,3 +1,4 @@
+import { authRoutes, requireLogin, sessionOf } from "./auth.js";
 import express, { type Request, type Response } from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import { mockHandle } from "./mock.js";
@@ -38,6 +39,8 @@ const isInternalAllowed = (method: string, path: string) => INTERNAL.some(([m, r
 
 const app = express();
 app.use(express.json({ limit: "2mb" }));
+app.use(requireLogin);
+authRoutes(app);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, mode: MOCK ? "mock" : "proxy" }));
 
@@ -72,7 +75,7 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   try {
     const upstream = await fetch(`${BASE}${internal ? "/api" + (DIRECT_ASLAN ? path.replace(/^\/aslan/, "") : path) : "/openapi" + path}${qs}`, {
       method: req.method,
-      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", "X-Zlite-User": ((req as Request & { user?: { account: string } }).user?.account ?? "admin") },
       body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),
       signal: ac.signal,
     });
@@ -93,6 +96,13 @@ app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   }
 });
 
+// 生产部署：BFF 同时托管前端静态文件（WEB_DIR 指向 web/dist），非 /api 的路径都回到 index.html
+const WEB_DIR = process.env.WEB_DIR;
+if (WEB_DIR) {
+  app.use(express.static(WEB_DIR));
+  app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile("index.html", { root: WEB_DIR }));
+}
+
 const server = app.listen(PORT, () => console.log(`BFF on :${PORT} (${MOCK ? "mock mode" : "proxy → " + BASE})`));
 
 /**
@@ -103,6 +113,7 @@ const server = app.listen(PORT, () => console.log(`BFF on :${PORT} (${MOCK ? "mo
 const wss = new WebSocketServer({ noServer: true });
 const SAFE = /^[\w.-]+$/;
 server.on("upgrade", (req, socket, head) => {
+  if (!sessionOf(req)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
   const url = new URL(req.url ?? "", "http://x");
   if (url.pathname !== "/api/_ws/exec") return socket.destroy();
   const q = (k: string) => url.searchParams.get(k) ?? "";

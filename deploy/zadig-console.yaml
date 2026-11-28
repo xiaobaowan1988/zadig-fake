@@ -1,0 +1,113 @@
+# 部署 zadig-lite + 前端/BFF。使用前：
+#   1. 构建并推送两个镜像（见 deploy/README.md），把下面的 image 换成你们的地址
+#   2. 改 Secret 里的值（API token、Zadig user 库连接、会话密钥、对象存储密钥）
+apiVersion: v1
+kind: Namespace
+metadata: { name: zadig-console }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: zadig-lite, namespace: zadig-console }
+---
+# zadig-lite 要在任意命名空间里创建环境（命名空间、工作负载、ConfigMap/Secret 等），所以用集群级权限。
+# 如果只管理固定几个命名空间，可以改成这些命名空间里的 Role。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: zadig-lite }
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: zadig-lite }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: zadig-lite }
+subjects: [{ kind: ServiceAccount, name: zadig-lite, namespace: zadig-console }]
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: zadig-console, namespace: zadig-console }
+type: Opaque
+stringData:
+  ZLITE_TOKEN: "change-me-long-random"          # zadig-lite 与 BFF 之间的共享 token
+  AUTH_SECRET: "change-me-another-long-random"  # 登录会话签名密钥
+  ZADIG_USER_DB_PASSWORD: "change-me"           # Zadig 的 MySQL（user 库）密码
+  S3_AK: "change-me"
+  S3_SK: "change-me"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: zadig-lite-data, namespace: zadig-console }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: zadig-lite, namespace: zadig-console }
+spec:
+  replicas: 1            # SQLite 单写，只能一个副本
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: zadig-lite } }
+  template:
+    metadata: { labels: { app: zadig-lite } }
+    spec:
+      serviceAccountName: zadig-lite
+      containers:
+        - name: zadig-lite
+          image: registry.example.com/zadig-lite:latest
+          ports: [{ containerPort: 25100 }]
+          env:
+            - { name: ZLITE_ADDR, value: ":25100" }
+            - { name: ZLITE_NAMESPACE, value: "zadig-console" }      # 构建任务 Pod 所在命名空间
+            - { name: ZLITE_TOKEN, valueFrom: { secretKeyRef: { name: zadig-console, key: ZLITE_TOKEN } } }
+            - { name: S3_ENDPOINT, value: "minio.example.com:9000" }  # 构建缓存 / 日志用的对象存储
+            - { name: S3_BUCKET, value: "zlite" }
+            - { name: S3_AK, valueFrom: { secretKeyRef: { name: zadig-console, key: S3_AK } } }
+            - { name: S3_SK, valueFrom: { secretKeyRef: { name: zadig-console, key: S3_SK } } }
+            # 构建 Pod 访问对象存储的地址（和上面不同时才需要）：
+            # - { name: S3_PUBLIC_ENDPOINT, value: "..." }
+            # 环境用 Argo CD 部署时再打开：
+            # - { name: ZLITE_ARGOCD_SERVER, value: "https://argocd-server.argocd.svc" }
+            # - { name: ZLITE_ARGOCD_PASSWORD, valueFrom: ... }
+            # - { name: ZLITE_GITOPS_REPO, value: "https://git.example.com/config.git" }
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /api/health, port: 25100 } }
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: zadig-lite-data } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: zadig-lite, namespace: zadig-console }
+spec: { selector: { app: zadig-lite }, ports: [{ port: 25100 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: zadig-console, namespace: zadig-console }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: zadig-console } }
+  template:
+    metadata: { labels: { app: zadig-console } }
+    spec:
+      containers:
+        - name: console
+          image: registry.example.com/zadig-console:latest
+          ports: [{ containerPort: 8080 }]
+          env:
+            - { name: ZADIG_BASE_URL, value: "http://zadig-lite:25100" }
+            - { name: ZADIG_DIRECT_ASLAN, value: "true" }
+            - { name: ZADIG_API_TOKEN, valueFrom: { secretKeyRef: { name: zadig-console, key: ZLITE_TOKEN } } }
+            - { name: AUTH_SECRET, valueFrom: { secretKeyRef: { name: zadig-console, key: AUTH_SECRET } } }
+            - { name: ZADIG_USER_DB_HOST, value: "mysql.zadig.svc" }     # 现有 Zadig 的 MySQL 地址
+            - { name: ZADIG_USER_DB_USER, value: "root" }
+            - { name: ZADIG_USER_DB_PASSWORD, valueFrom: { secretKeyRef: { name: zadig-console, key: ZADIG_USER_DB_PASSWORD } } }
+          readinessProbe: { httpGet: { path: /api/health, port: 8080 } }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: zadig-console, namespace: zadig-console }
+spec: { selector: { app: zadig-console }, ports: [{ port: 80, targetPort: 8080 }] }

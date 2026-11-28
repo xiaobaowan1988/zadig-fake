@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,6 +60,8 @@ func ConfigFromEnv() Config {
 		Argo:             argoConfFromEnv(),
 	}
 }
+
+var userHeaderRe = regexp.MustCompile(`^[\w.@+-]+$`)
 
 type Server struct {
 	Cfg  Config
@@ -129,6 +132,10 @@ func (s *Server) auth(c *httpx.Ctx) error {
 		return httpx.Unauthorized("invalid token")
 	}
 	c.User = "admin"
+	// 前面的 BFF 已经验证过用户，把真实用户名带过来，用于任务创建人、变更记录等
+	if u := c.R.Header.Get("X-Zlite-User"); u != "" && len(u) <= 64 && userHeaderRe.MatchString(u) {
+		c.User = u
+	}
 	return nil
 }
 

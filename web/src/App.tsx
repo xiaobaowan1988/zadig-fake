@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Input } from "antd";
+import { Button, Input } from "antd";
+import type { AuthUser } from "./AuthGate";
 import { CloseOutlined, AppstoreOutlined, ApartmentOutlined, CodeOutlined, ExperimentOutlined, ScanOutlined, SettingOutlined, TagsOutlined, BuildOutlined } from "@ant-design/icons";
 import EnvPage from "./pages/EnvPage";
 import ServiceDetail from "./pages/ServiceDetail";
@@ -13,7 +14,7 @@ import WorkflowEditor from "./pages/WorkflowEditor";
 
 const read = () => { try { return localStorage.getItem("projectKey") ?? "demo"; } catch { return "demo"; } };
 
-export default function App() {
+export default function App({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const [project, setProject] = useState(read);
   const { pathname } = useLocation();
   const tab = ["workflows", "services", "builds", "testing", "codescan", "versions"].find((t) => pathname.startsWith(`/${t}`)) ?? "envs";
@@ -35,6 +36,7 @@ export default function App() {
           <Input size="small" value={project} onChange={(e) => onProject(e.target.value)} style={{ width: 160 }} />
           <span className="sep">&gt;</span><span className={crumbs.length ? "" : "cur"}>{TAB_LABEL[tab]}</span>
           {crumbs.map((c, i) => (<span key={c} style={{ display: "contents" }}><span className="sep">&gt;</span><span className={i === crumbs.length - 1 ? "cur" : ""}>{c}</span></span>))}
+          <span style={{ flex: 1 }} /><span>{user.name || user.account}</span><Button size="small" type="link" onClick={onLogout}>退出登录</Button>
         </div>
         <nav className="zd-nav">
           {([["workflows", "工作流", <ApartmentOutlined />], ["envs", "环境", <CodeOutlined />], ["services", "服务", <AppstoreOutlined />], ["builds", "构建", <BuildOutlined />],

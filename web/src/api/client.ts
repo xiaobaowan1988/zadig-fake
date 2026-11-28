@@ -31,6 +31,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
   });
   const text = await res.text();
+  if (res.status === 401) window.dispatchEvent(new Event("zl-unauthorized"));
   if (!res.ok) { const d = describe(res.status, text); throw new ApiError(res.status, d.code, d.message); }
   if (!text) return undefined as T;
   try { return JSON.parse(text) as T; } catch { return text as unknown as T; }

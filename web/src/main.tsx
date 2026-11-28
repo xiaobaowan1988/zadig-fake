@@ -7,12 +7,13 @@ import zhCN from "antd/locale/zh_CN";
 import "antd/dist/reset.css";
 import "./styles.css";
 import App from "./App";
+import AuthGate from "./AuthGate";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: 1 } } })}>
       <ConfigProvider locale={zhCN} theme={{ token: { colorPrimary: "#0066ff", borderRadius: 3, fontSize: 14 } }}>
-        <BrowserRouter><App /></BrowserRouter>
+        <AuthGate>{(user, logout) => <BrowserRouter><App user={user} onLogout={logout} /></BrowserRouter>}</AuthGate>
       </ConfigProvider>
     </QueryClientProvider>
   </React.StrictMode>,

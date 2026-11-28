@@ -52,6 +52,10 @@ S3_ENDPOINT=minio:9000 S3_AK=... S3_SK=... S3_BUCKET=zlite go run ./cmd/zlite
 - 没有的 job 类型：测试、代码扫描、镜像分发、蓝绿/灰度、Helm、Jenkins、Apollo、Nacos、SQL、MSE、JIRA 等
 - 环境共享（依赖 Istio）和自测模式不支持，接口返回 400
 - 构建机只有 Kubernetes 一种，没有主机（VM）构建和 Windows 构建
+## 登录与部署
+前端登录用 Zadig 现有账号密码：BFF 读 Zadig 的 `user` MySQL 库（bcrypt 校验），成功后发 12 小时的 HttpOnly 会话 Cookie；zadig-lite 本身只认 BFF 带来的 token，真实用户名通过 `X-Zlite-User` 传入，用于任务创建人和变更记录。
+部署见 `../deploy/README.md`（Dockerfile + K8s 清单）。
+
 ## 验收
 `test/zadig-lite/`：`setup.sh` / `pipelines.sh` 造数据，`runflow.sh` 触发并等待，`e2e-lite.js` 前端走一遍。
 对 zadig-lite 跑通：env/internal 契约脚本、构建缓存 miss→hit、部署改镜像并滚动更新、取消（Pod 被清理）、docker build+push 并把镜像传给部署、git 拉代码和合并 PR、手动执行与审批（通过/拒绝）、webhook 通知、前端触发并查看 passed 任务。
