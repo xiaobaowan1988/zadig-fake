@@ -19,6 +19,20 @@ const tasks: Record<string, any[]> = {
   "run-tests": [],
 };
 
+const presets: Record<string, unknown> = {
+  "build-and-deploy": {
+    name: "build-and-deploy",
+    params: [
+      { name: "VERSION", description: "发布版本号", type: "string", value: "1.0.0" },
+      { name: "RELEASE_NOTE", type: "text", value: "" },
+      { name: "TARGET_ENV", type: "choice", choice_option: ["dev", "staging", "prod"], choice_value: ["dev"], is_multi_select: false },
+      { name: "REGIONS", type: "choice", choice_option: ["cn", "us", "eu"], choice_value: ["cn"], is_multi_select: true },
+      { name: "SRC", type: "repo", repo: { codehost_name: "github", repo_namespace: "demo", repo_name: "api", branch: "main" } },
+    ],
+    stages: [{ name: "build", jobs: [{ name: "build-api", type: "zadig-build" }] }, { name: "deploy", jobs: [{ name: "deploy-api", type: "zadig-deploy" }] }],
+  },
+};
+
 export function mockHandle(method: string, path: string, body: any): { status: number; data: unknown } | null {
   const seg = path.split("/").filter(Boolean);
   if (method === "GET" && seg[0] === "environments") {
@@ -31,12 +45,16 @@ export function mockHandle(method: string, path: string, body: any): { status: n
     const list = tasks[seg[2]] ?? [];
     return { status: 200, data: { total: list.length, workflowTasks: list } };
   }
+  if (method === "GET" && seg[0] === "workflows" && seg[1] === "custom" && seg[3] === "task" && seg[4] === "preset") {
+    return seg[2] in tasks ? { status: 200, data: presets[seg[2]] ?? { name: seg[2], params: [], stages: [] } } : { status: 404, data: { message: "workflow not found" } };
+  }
   if (method === "POST" && seg[0] === "workflows" && seg[1] === "custom" && seg[2] === "task") {
-    const name = body?.workflowName as string;
+    const name = body?.workflow_key as string;
+    if (!name || !body?.project_key) return { status: 400, data: { message: "project_key and workflow_key are required" } };
     const list = (tasks[name] ??= []);
     const taskID = (list[0]?.taskID ?? 0) + 1;
     list.unshift({ taskID, status: "running", creator: "mock", createTime: Math.floor(Date.now() / 1000), startTime: 0, endTime: 0 });
-    return { status: 200, data: { projectName: body?.projectKey, workflowName: name, taskID } };
+    return { status: 200, data: { project_name: body.project_key, workflow_name: name, task_id: taskID } };
   }
   return null;
 }

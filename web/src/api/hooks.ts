@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Env, EnvDetail, Workflow, WorkflowTask } from "./types";
+import type { Env, EnvDetail, RunRequest, Workflow, WorkflowPreset, WorkflowTask } from "./types";
 
 const q = (projectKey: string, extra = "") => `?projectKey=${encodeURIComponent(projectKey)}${extra}`;
 
@@ -20,12 +20,19 @@ export const useWorkflowTasks = (p: string, name: string) =>
     refetchInterval: 5000, // 运行中任务靠轮询刷新
   });
 
+export const useWorkflowPreset = (p: string, name: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["preset", p, name],
+    queryFn: () => api<WorkflowPreset>(`/workflows/custom/${name}/task/preset${q(p)}`),
+    enabled,
+    staleTime: 0,
+    gcTime: 0, // 预设含运行时默认值，每次打开都重新拉取
+  });
+
 export function useRunWorkflow(p: string) {
   const qc = useQueryClient();
   return useMutation({
-    // 真实接口需要 inputs 参数，应先取 task/preset 渲染表单，这里是最简占位
-    mutationFn: (workflowName: string) =>
-      api(`/workflows/custom/task`, { method: "POST", json: { projectKey: p, workflowName, inputs: [] } }),
-    onSuccess: (_d, name) => qc.invalidateQueries({ queryKey: ["tasks", p, name] }),
+    mutationFn: (req: RunRequest) => api<{ task_id?: number; taskID?: number }>(`/workflows/custom/task`, { method: "POST", json: req }),
+    onSuccess: (_d, req) => qc.invalidateQueries({ queryKey: ["tasks", p, req.workflow_key] }),
   });
 }

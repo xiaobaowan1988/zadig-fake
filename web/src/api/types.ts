@@ -3,3 +3,30 @@ export interface Env { name: string; projectName: string; clusterID: string; pro
 export interface EnvDetail extends Env { services?: { serviceName: string; status: string; replicas: number }[] }
 export interface Workflow { name: string; displayName: string; projectName: string; stages?: string[]; updateTime: number }
 export interface WorkflowTask { taskID: number; status: string; creator: string; createTime: number; startTime: number; endTime: number }
+
+// 来自 GET /openapi/workflows/custom/:name/task/preset（字段取自 Go 源码 models.Param）
+export interface PresetRepo {
+  codehost_name?: string; repo_namespace?: string; repo_name?: string
+  branch?: string; tag?: string; commit_id?: string; prs?: number[]
+}
+export interface PresetParam {
+  name: string; description?: string
+  type: "string" | "text" | "choice" | "repo" | string
+  value?: string; choice_option?: string[]; choice_value?: string[]; is_multi_select?: boolean
+  repo?: PresetRepo
+}
+export interface WorkflowPreset {
+  name: string
+  params?: PresetParam[]
+  stages?: { name: string; jobs?: { name: string; type: string }[] }[]
+}
+
+// POST /openapi/workflows/custom/task 请求体（CreateCustomTaskParam 等）
+export interface RunParam {
+  name: string; type: string; value?: string; choice_value?: string[]
+  repo?: { codehost_name?: string; repo_namespace?: string; repo_name?: string; branch?: string; tag?: string; commit_id?: string; enable_commit?: boolean }
+}
+export interface RunRequest {
+  project_key: string; workflow_key: string; remark?: string
+  parameters: RunParam[]; inputs: unknown[]
+}
