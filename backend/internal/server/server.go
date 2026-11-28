@@ -32,6 +32,7 @@ type Config struct {
 	S3PublicEndpoint                string // Pod 能访问到的 S3 地址
 	BuildBaseImage                  string // 带 ${BuildOS} 占位
 	BuildkitImage                   string
+	BuildkitAddr                    string // 独立 buildkitd 的地址，如 tcp://buildkitd.zadig-console:1234
 	ImagePullPolicy                 string
 	ClusterName                     string
 	LogDir                          string
@@ -53,6 +54,7 @@ func ConfigFromEnv() Config {
 		JobNamespace:     env("ZLITE_NAMESPACE", "zlite"),
 		S3:               blob.Config{Endpoint: os.Getenv("S3_ENDPOINT"), AccessKey: os.Getenv("S3_AK"), SecretKey: os.Getenv("S3_SK"), Bucket: env("S3_BUCKET", "zlite"), Secure: secure, LocalDir: env("ZLITE_LOG_DIR", "./data/blob")},
 		S3PublicEndpoint: os.Getenv("S3_PUBLIC_ENDPOINT"),
+		BuildkitAddr:     os.Getenv("BUILDKIT_ADDR"),
 		BuildkitImage:    env("BUILDKIT_IMAGE", "docker.io/moby/buildkit:v0.23.2"),
 		BuildBaseImage:   env("BUILD_BASE_IMAGE", "docker.io/library/buildpack-deps:${BuildOS}-scm"),
 		ImagePullPolicy:  env("IMAGE_PULL_POLICY", "IfNotPresent"),

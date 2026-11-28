@@ -66,6 +66,9 @@ spec:
             - { name: S3_BUCKET, value: "zlite" }
             - { name: S3_AK, valueFrom: { secretKeyRef: { name: zadig-console, key: S3_AK } } }
             - { name: S3_SK, valueFrom: { secretKeyRef: { name: zadig-console, key: S3_SK } } }
+            # 构建镜像用的独立 buildkitd（先 kubectl apply -f deploy/buildkitd.yaml）；缓存用上面的 S3_* 配置
+            - { name: BUILDKIT_ADDR, value: "tcp://buildkitd.zadig-console:1234" }
+            - { name: BUILDKIT_IMAGE, value: "moby/buildkit:v0.23.2" }   # 只用来拷出 buildctl
             # 构建 Pod 访问对象存储的地址（和上面不同时才需要）：
             # - { name: S3_PUBLIC_ENDPOINT, value: "..." }
             # 环境用 Argo CD 部署时再打开：

@@ -296,8 +296,34 @@ func (s *Server) dockerPlanFor(tc *TaskCtx, sp map[string]any, b *Build, svc, mo
 	if wd == "" {
 		wd = "."
 	}
-	return &dockerPlan{Image: path + "/" + imgName + ":" + tag, Host: host, User: reg.AccessKey, Pass: reg.SecretKey, WorkDir: wd, DockerFile: df,
-		BuildArgs: jstr(d, "build_args"), Platform: jstr(d, "platform"), Insecure: !reg.EnableTLS && strings.HasPrefix(reg.Address, "http://") || !reg.EnableTLS && !strings.HasPrefix(reg.Address, "https://")}, nil
+	if s.Cfg.BuildkitAddr == "" {
+		return nil, fmt.Errorf("zadig-lite has no buildkitd configured (set BUILDKIT_ADDR, e.g. tcp://buildkitd.zadig-console:1234)")
+	}
+	pl, err := s.dockerPlanBase(tc, reg, host, path, imgName, tag, d, df, wd, svc, module)
+	return pl, err
+}
+
+func (s *Server) dockerPlanBase(tc *TaskCtx, reg Registry, host, path, imgName, tag string, d map[string]any, df, wd, svc, module string) (*dockerPlan, error) {
+	pl := &dockerPlan{Addr: s.Cfg.BuildkitAddr}
+	if s.Blob.HasS3() {
+		ep := s.Cfg.S3PublicEndpoint
+		if ep == "" {
+			ep = s.Cfg.S3.Endpoint
+		}
+		if !strings.HasPrefix(ep, "http://") && !strings.HasPrefix(ep, "https://") {
+			scheme := "http://"
+			if s.Cfg.S3.Secure {
+				scheme = "https://"
+			}
+			ep = scheme + ep
+		}
+		pl.CacheName = fmt.Sprintf("buildkit-cache/%s/%s/%s", tc.Project, svc, module)
+		pl.S3Endpoint, pl.S3Bucket, pl.S3AK, pl.S3SK = ep, s.Cfg.S3.Bucket, s.Cfg.S3.AccessKey, s.Cfg.S3.SecretKey
+	}
+	pl.Image, pl.Host, pl.User, pl.Pass, pl.WorkDir, pl.DockerFile = path+"/"+imgName+":"+tag, host, reg.AccessKey, reg.SecretKey, wd, df
+	pl.BuildArgs, pl.Platform = jstr(d, "build_args"), jstr(d, "platform")
+	pl.Insecure = !reg.EnableTLS && !strings.HasPrefix(reg.Address, "https://")
+	return pl, nil
 }
 
 func (s *Server) execFreestyle(ctx context.Context, tc *TaskCtx, jobName string, job map[string]any, logf logFn, raw func(string)) (map[string]any, error) {
@@ -380,6 +406,9 @@ type dockerPlan struct {
 	Image, Host, User, Pass, WorkDir, DockerFile, BuildArgs string
 	Platform                                                string
 	Insecure                                                bool
+	Addr                                                    string // 独立 buildkitd 的地址
+	CacheName                                               string // 非空表示用 S3（MinIO）做层缓存
+	S3Endpoint, S3Bucket, S3AK, S3SK                        string
 }
 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -459,21 +488,26 @@ log "Script Execution ended."
 		if d.Insecure {
 			insecure = ",registry.insecure=true"
 		}
+		cache := ""
+		if d.CacheName != "" { // 层缓存放在 MinIO：先导入，构建完导出（mode=max 连中间层一起存）
+			c := fmt.Sprintf("type=s3,region=us-east-1,bucket=%s,name=%s,endpoint_url=%s,use_path_style=true", d.S3Bucket, d.CacheName, d.S3Endpoint)
+			cache = fmt.Sprintf(` --import-cache %[1]s,access_key_id="$ZLITE_S3_AK",secret_access_key="$ZLITE_S3_SK" --export-cache %[1]s,mode=max,access_key_id="$ZLITE_S3_AK",secret_access_key="$ZLITE_S3_SK"`, shQuote(c))
+		}
 		dockerfile := path.Join(d.WorkDir, d.DockerFile)
 		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
   export PATH=/zlite-tools:$PATH DOCKER_CONFIG=/tmp/docker-config
-  BK="buildctl --addr tcp://127.0.0.1:1234"
+  bk() { buildctl --addr %[10]s "$@"; }
   log "Waiting for buildkitd."
-  for i in $(seq 1 60); do $BK debug workers >/dev/null 2>&1 && break; sleep 1; done
-  if ! $BK debug workers >/dev/null 2>&1; then log "buildkitd is not ready"; rc=1; else
+  for i in $(seq 1 30); do bk debug workers >/dev/null 2>&1 && break; sleep 1; done
+  if ! bk debug workers >/dev/null 2>&1; then log "buildkitd is not reachable at %[10]s"; rc=1; else
     if [ -n %[2]s ]; then mkdir -p "$DOCKER_CONFIG"; printf '{"auths":{%%s:{"auth":"%%s"}}}' %[4]s "$(printf %%s %[2]s:%[3]s | base64 -w0)" > "$DOCKER_CONFIG/config.json"; fi
     log "Start image build %[1]s."
-    $BK build --frontend dockerfile.v0 --local context=%[5]s --local dockerfile=%[6]s --opt filename=%[7]s%[8]s \
+    bk build --frontend dockerfile.v0 --local context=%[5]s --local dockerfile=%[6]s --opt filename=%[7]s%[8]s%[11]s \
       --output type=image,name=%[1]s,push=true%[9]s 2>&1 | sed 's/^/  /'; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] && log "Image build and push ended." || log "image build/push failed"
   fi
 fi
-`, shQuote(d.Image), shQuote(d.User), shQuote(d.Pass), shQuote(`"`+d.Host+`"`), shQuote(d.WorkDir), shQuote(path.Dir(dockerfile)), shQuote(path.Base(dockerfile)), args, insecure)
+`, shQuote(d.Image), shQuote(d.User), shQuote(d.Pass), shQuote(`"`+d.Host+`"`), shQuote(d.WorkDir), shQuote(path.Dir(dockerfile)), shQuote(path.Base(dockerfile)), args, insecure, shQuote(d.Addr), cache)
 	}
 	if pj.CacheKey != "" && cachePut != "" {
 		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
@@ -552,7 +586,11 @@ func (s *Server) runPodJob(ctx context.Context, tc *TaskCtx, pj *podJob, logf lo
 		},
 	}
 	if pj.Docker != nil {
-		addBuildkit(&job.Spec.Template.Spec, s.Cfg.BuildkitImage, pj.Docker)
+		addBuildctl(&job.Spec.Template.Spec, s.Cfg.BuildkitImage)
+		if pj.Docker.CacheName != "" {
+			c := &job.Spec.Template.Spec.Containers[0]
+			c.Env = append(c.Env, corev1.EnvVar{Name: "ZLITE_S3_AK", Value: pj.Docker.S3AK}, corev1.EnvVar{Name: "ZLITE_S3_SK", Value: pj.Docker.S3SK})
+		}
 	}
 	if _, err := s.K.CS.BatchV1().Jobs(ns).Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create job: %w", err)
@@ -698,15 +736,11 @@ func (s *Server) streamPodLogs(ctx context.Context, ns, pod string, raw func(str
 	}
 }
 
-// addBuildkit 给 Pod 加一个 buildkitd 边车（原生 sidecar，主容器结束后自动退出），
-// 并用初始化容器把 buildctl 拷出来，这样构建镜像不需要 docker，也不需要在构建镜像里装任何东西。
-func addBuildkit(p *corev1.PodSpec, image string, d *dockerPlan) {
-	yes, always := true, corev1.ContainerRestartPolicyAlways
+// addBuildctl 用初始化容器把 buildctl 拷出来：构建 Pod 只是 buildkitd 的客户端，不需要特权，也不需要 docker。
+func addBuildctl(p *corev1.PodSpec, image string) {
 	p.Volumes = append(p.Volumes, corev1.Volume{Name: "tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	p.InitContainers = append(p.InitContainers,
-		corev1.Container{Name: "buildctl", Image: image, Command: []string{"sh", "-c", "cp /usr/bin/buildctl /zlite-tools/buildctl"},
-			VolumeMounts: []corev1.VolumeMount{{Name: "tools", MountPath: "/zlite-tools"}}},
-		corev1.Container{Name: "buildkitd", Image: image, RestartPolicy: &always, Args: []string{"--addr", "tcp://127.0.0.1:1234"},
-			SecurityContext: &corev1.SecurityContext{Privileged: &yes}})
+		corev1.Container{Name: "buildctl", Image: image, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"sh", "-c", "cp /usr/bin/buildctl /zlite-tools/buildctl"},
+			VolumeMounts: []corev1.VolumeMount{{Name: "tools", MountPath: "/zlite-tools"}}})
 	p.Containers[0].VolumeMounts = append(p.Containers[0].VolumeMounts, corev1.VolumeMount{Name: "tools", MountPath: "/zlite-tools"})
 }

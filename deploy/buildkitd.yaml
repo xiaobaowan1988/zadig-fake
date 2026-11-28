@@ -1,0 +1,27 @@
+# 独立的 buildkitd：构建镜像的 Pod 通过 BUILDKIT_ADDR 连它，自己不需要特权。
+# 注意：buildkitd 需要特权运行，且没有开认证——只在集群内部暴露（ClusterIP），并用 NetworkPolicy 限制谁能访问。
+# 镜像层缓存放在对象存储里（zadig-lite 的 S3_* 配置），所以 buildkitd 重启或多个副本都不丢缓存。
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: buildkitd, namespace: zadig-console }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: buildkitd } }
+  template:
+    metadata: { labels: { app: buildkitd } }
+    spec:
+      containers:
+        - name: buildkitd
+          image: moby/buildkit:v0.23.2
+          args: ["--addr", "tcp://0.0.0.0:1234"]
+          ports: [{ containerPort: 1234 }]
+          securityContext: { privileged: true }
+          readinessProbe: { exec: { command: ["buildctl", "--addr", "tcp://127.0.0.1:1234", "debug", "workers"] }, periodSeconds: 5 }
+          volumeMounts: [{ name: state, mountPath: /var/lib/buildkit }]
+          resources: { requests: { cpu: 200m, memory: 512Mi } }
+      volumes: [{ name: state, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: buildkitd, namespace: zadig-console }
+spec: { selector: { app: buildkitd }, ports: [{ port: 1234 }] }
