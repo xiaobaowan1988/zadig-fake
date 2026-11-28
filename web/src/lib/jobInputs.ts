@@ -1,4 +1,4 @@
-import type { JobInput, PresetJob } from "../api/types";
+import type { JobInput, PresetJob, Registry } from "../api/types";
 import { initRepoRef, repoRefFields, validateRepoRef, type RepoRefState } from "./repoRef";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,7 +16,16 @@ export const BUILD = "zadig-build";
 export const DEPLOY = "zadig-deploy";
 const svcKey = (s: string, m: string) => `${s}/${m}`;
 
-export function initJobState(job: PresetJob): JobState {
+/** 构建 job 的 registry 入参格式：地址/命名空间（服务端按此字符串匹配） */
+export const registryValue = (r: Registry) => `${r.address}/${r.namespace}`;
+
+/** 默认选中：job 配置里的仓库 → 项目默认仓库 → 唯一的仓库；都没有就留空让用户选 */
+export function defaultRegistry(registryId: string | undefined, regs: Registry[] = []): string {
+  const hit = regs.find((r) => r.registry_id === registryId) ?? regs.find((r) => r.is_default) ?? (regs.length === 1 ? regs[0] : undefined);
+  return hit ? registryValue(hit) : "";
+}
+
+export function initJobState(job: PresetJob, registries: Registry[] = []): JobState {
   const spec = job.spec ?? {};
   const enabled = !job.skipped;
 
@@ -35,8 +44,7 @@ export function initJobState(job: PresetJob): JobState {
         })),
       };
     });
-    // registry 入参是 "地址/命名空间" 字符串，预设里只有 ID，无法反查，需要用户填写
-    return { kind: "build", enabled, registry: "", svcs };
+    return { kind: "build", enabled, registry: defaultRegistry(spec.docker_registry_id, registries), svcs };
   }
 
   if (job.type === DEPLOY) {

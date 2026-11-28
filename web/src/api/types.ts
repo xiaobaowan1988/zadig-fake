@@ -34,3 +34,6 @@ export interface RunRequest {
 }
 
 export interface JobInput { job_name: string; job_type: string; parameters: unknown }
+
+// GET /openapi/system/registry/project
+export interface Registry { registry_id: string; address: string; provider: string; region: string; namespace: string; is_default: boolean }

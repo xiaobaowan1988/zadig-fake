@@ -1,17 +1,19 @@
 import { Alert, Checkbox, Collapse, Input, Select, Space, Switch, Tag, Typography } from "antd";
-import type { PresetJob } from "../api/types";
-import { BUILD, DEPLOY, deployCandidates, deployFromJob, type BuildSvc, type JobState } from "../lib/jobInputs";
+import type { PresetJob, Registry } from "../api/types";
+import { BUILD, DEPLOY, deployCandidates, deployFromJob, registryValue, type BuildSvc, type JobState } from "../lib/jobInputs";
 import RepoRefInput from "./RepoRefInput";
 
 interface Props {
   jobs: PresetJob[]
   states: Record<string, JobState>
   onChange: (states: Record<string, JobState>) => void
+  /** 项目可用的镜像仓库；为空（无权限/获取失败）时退回手填 */
+  registries?: Registry[]
 }
 
 const typeLabel = (t: string) => (t === BUILD ? "构建" : t === DEPLOY ? "部署" : t);
 
-export default function JobInputsForm({ jobs, states, onChange }: Props) {
+export default function JobInputsForm({ jobs, states, onChange, registries = [] }: Props) {
   const update = (name: string, st: JobState) => onChange({ ...states, [name]: st });
 
   return (
@@ -32,7 +34,7 @@ export default function JobInputsForm({ jobs, states, onChange }: Props) {
               </Space>
             ),
             children: !st.enabled ? <Typography.Text type="secondary">已跳过</Typography.Text>
-              : st.kind === "build" ? <BuildPanel st={st} onChange={(s) => update(job.name, s)} />
+              : st.kind === "build" ? <BuildPanel st={st} registries={registries} onChange={(s) => update(job.name, s)} />
               : st.kind === "deploy" ? <DeployPanel job={job} st={st} onChange={(s) => update(job.name, s)} />
               : <GenericPanel st={st} onChange={(s) => update(job.name, s)} />,
           };
@@ -42,14 +44,18 @@ export default function JobInputsForm({ jobs, states, onChange }: Props) {
   );
 }
 
-function BuildPanel({ st, onChange }: { st: Extract<JobState, { kind: "build" }>; onChange: (s: JobState) => void }) {
+function BuildPanel({ st, registries, onChange }: { st: Extract<JobState, { kind: "build" }>; registries: Registry[]; onChange: (s: JobState) => void }) {
   const setSvc = (i: number, patch: Partial<BuildSvc>) => onChange({ ...st, svcs: st.svcs.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   return (
     <Space direction="vertical" style={{ width: "100%" }}>
       <Space.Compact style={{ width: "100%" }}>
         <Input style={{ width: 90 }} readOnly value="镜像仓库" />
-        <Input placeholder="registry.example.com/namespace（地址/命名空间）" value={st.registry}
-          onChange={(e) => onChange({ ...st, registry: e.target.value })} />
+        {registries.length > 0 ? (
+          <Select style={{ flex: 1 }} placeholder="选择镜像仓库" value={st.registry || undefined} onChange={(registry) => onChange({ ...st, registry })}
+            options={registries.map((r) => ({ value: registryValue(r), label: `${registryValue(r)}${r.is_default ? "（默认）" : ""}  ·  ${r.provider}` }))} />
+        ) : (
+          <Input placeholder="获取仓库列表失败，请手填：地址/命名空间" value={st.registry} onChange={(e) => onChange({ ...st, registry: e.target.value })} />
+        )}
       </Space.Compact>
       {st.svcs.length === 0 && <Typography.Text type="secondary">该构建 job 没有可选服务。</Typography.Text>}
       {st.svcs.map((s, i) => (

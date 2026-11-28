@@ -32,6 +32,7 @@ const presets: Record<string, unknown> = {
     ],
     stages: [
       { name: "build", jobs: [{ name: "build-api", type: "zadig-build", skipped: false, spec: {
+        docker_registry_id: "reg-2",
         service_and_builds_options: [
           { service_name: "api", service_module: "api", repos: [gh], key_vals: [{ key: "GOFLAGS", value: "-v", type: "string" }, { key: "MODE", value: "release", type: "choice", choice_option: ["debug", "release"] }, { key: "TOKEN", value: "", type: "string", is_credential: true }] },
           { service_name: "web", service_module: "web", repos: [{ ...gh, repo_name: "web" }], key_vals: [] },
@@ -52,6 +53,12 @@ const presets: Record<string, unknown> = {
 
 export function mockHandle(method: string, path: string, body: any): { status: number; data: unknown } | null {
   const seg = path.split("/").filter(Boolean);
+  if (method === "GET" && path === "/system/registry/project") {
+    return { status: 200, data: [
+      { registry_id: "reg-1", address: "registry.example.com", provider: "native", region: "", namespace: "demo", is_default: true },
+      { registry_id: "reg-2", address: "ccr.ccs.tencentyun.com", provider: "tcr", region: "ap-guangzhou", namespace: "demo-prod", is_default: false },
+    ] };
+  }
   if (method === "GET" && seg[0] === "environments") {
     if (seg.length === 1) return { status: 200, data: envs };
     const e = envs.find((x) => x.name === seg[1]);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Divider, Form, Input, Modal, Select, Skeleton, Typography, message } from "antd";
-import { useRunWorkflow, useWorkflowPreset } from "../api/hooks";
+import { useRegistries, useRunWorkflow, useWorkflowPreset } from "../api/hooks";
 import type { PresetParam } from "../api/types";
 import { buildAllInputs, initJobState, type JobState } from "../lib/jobInputs";
 import { buildParameters, initialValues, type ParamFormValue } from "../lib/runForm";
@@ -43,6 +43,9 @@ function ParamField({ p, i }: { p: PresetParam; i: number }) {
 export default function RunWorkflowModal({ project, workflow, onClose }: Props) {
   const open = workflow !== null;
   const { data, isLoading, error } = useWorkflowPreset(project, workflow ?? "", open);
+  const hasBuild = (data?.stages ?? []).some((st) => (st.jobs ?? []).some((j) => j.type === "zadig-build"));
+  const regs = useRegistries(project, open && hasBuild);
+  const regsReady = !hasBuild || !regs.isLoading; // 仓库列表加载结束（成功或失败）后再初始化，避免覆盖用户输入
   const run = useRunWorkflow(project);
   const [form] = Form.useForm<{ params: ParamFormValue[]; remark?: string }>();
   const [jobStates, setJobStates] = useState<Record<string, JobState>>({});
@@ -51,11 +54,11 @@ export default function RunWorkflowModal({ project, workflow, onClose }: Props) 
   const jobs = (data?.stages ?? []).flatMap((s) => s.jobs ?? []);
 
   useEffect(() => {
-    if (!data) return;
+    if (!data || !regsReady) return;
     form.setFieldsValue({ params: initialValues(params), remark: "" });
-    setJobStates(Object.fromEntries(jobs.map((j) => [j.name, initJobState(j)])));
+    setJobStates(Object.fromEntries(jobs.map((j) => [j.name, initJobState(j, regs.data ?? [])])));
     setErrors([]);
-  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, regsReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async () => {
     const v = await form.validateFields();
@@ -74,8 +77,8 @@ export default function RunWorkflowModal({ project, workflow, onClose }: Props) 
     <Modal title={`执行流水线 ${workflow ?? ""}`} open={open} onCancel={onClose} onOk={submit} okText="执行"
       confirmLoading={run.isPending} okButtonProps={{ disabled: isLoading || !!error }} destroyOnHidden width={760}>
       {error && <Alert type="error" message={String(error)} />}
-      {isLoading && <Skeleton active />}
-      {data && (
+      {(isLoading || (data && !regsReady)) && <Skeleton active />}
+      {data && regsReady && (
         <Form form={form} layout="vertical">
           {params.length === 0 && <Typography.Paragraph type="secondary">该流水线没有全局参数。</Typography.Paragraph>}
           {params.map((p, i) => <ParamField key={p.name} p={p} i={i} />)}
@@ -83,7 +86,7 @@ export default function RunWorkflowModal({ project, workflow, onClose }: Props) 
           {jobs.length > 0 && <Divider orientation="left" plain>Job 配置</Divider>}
         </Form>
       )}
-      {data && jobs.length > 0 && <JobInputsForm jobs={jobs} states={jobStates} onChange={setJobStates} />}
+      {data && regsReady && jobs.length > 0 && <JobInputsForm jobs={jobs} states={jobStates} onChange={setJobStates} registries={regs.data ?? []} />}
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginTop: 12 }} message="请先修正以下问题" description={<ul style={{ margin: 0, paddingLeft: 18 }}>{errors.map((e) => <li key={e}>{e}</li>)}</ul>} />}
     </Modal>
   );

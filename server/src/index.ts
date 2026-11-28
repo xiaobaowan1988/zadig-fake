@@ -6,8 +6,10 @@ const BASE = (process.env.ZADIG_BASE_URL ?? "").replace(/\/+$/, "");
 const TOKEN = process.env.ZADIG_API_TOKEN ?? "";
 const MOCK = !BASE;
 
-// 只放行环境和流水线两类 OpenAPI，其他一律拒绝
+// 只放行环境和流水线两类 OpenAPI，外加按项目查询镜像仓库（只读）；其他一律拒绝
 const ALLOW = /^\/(environments|workflows)(\/|$)/;
+const isAllowed = (method: string, path: string) =>
+  ALLOW.test(path) || (method === "GET" && path === "/system/registry/project");
 
 const app = express();
 app.use(express.json({ limit: "2mb" }));
@@ -16,7 +18,7 @@ app.get("/api/health", (_req, res) => res.json({ ok: true, mode: MOCK ? "mock" :
 
 app.all(/^\/api\/(.*)/, async (req: Request, res: Response) => {
   const path = "/" + (req.params as Record<string, string>)[0];
-  if (!ALLOW.test(path)) return res.status(403).json({ message: "path not allowed" });
+  if (!isAllowed(req.method, path)) return res.status(403).json({ message: "path not allowed" });
 
   if (MOCK) {
     const r = mockHandle(req.method, path, req.body);

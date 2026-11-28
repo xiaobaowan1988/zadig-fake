@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Env, EnvDetail, RunRequest, Workflow, WorkflowPreset, WorkflowTask } from "./types";
+import type { Env, EnvDetail, Registry, RunRequest, Workflow, WorkflowPreset, WorkflowTask } from "./types";
 
 const q = (projectKey: string, extra = "") => `?projectKey=${encodeURIComponent(projectKey)}${extra}`;
 
@@ -27,6 +27,15 @@ export const useWorkflowPreset = (p: string, name: string, enabled: boolean) =>
     enabled,
     staleTime: 0,
     gcTime: 0, // 预设含运行时默认值，每次打开都重新拉取
+  });
+
+export const useRegistries = (p: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["registries", p],
+    queryFn: () => api<Registry[]>(`/system/registry/project${q(p)}`),
+    enabled,
+    staleTime: 60_000,
+    retry: false, // 无权限等失败时直接退回手填，不重试
   });
 
 export function useRunWorkflow(p: string) {
