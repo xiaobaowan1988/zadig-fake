@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math/rand"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -296,7 +297,7 @@ func (s *Server) dockerPlanFor(tc *TaskCtx, sp map[string]any, b *Build, svc, mo
 		wd = "."
 	}
 	return &dockerPlan{Image: path + "/" + imgName + ":" + tag, Host: host, User: reg.AccessKey, Pass: reg.SecretKey, WorkDir: wd, DockerFile: df,
-		BuildArgs: jstr(d, "build_args"), Insecure: !reg.EnableTLS && strings.HasPrefix(reg.Address, "http://") || !reg.EnableTLS && !strings.HasPrefix(reg.Address, "https://")}, nil
+		BuildArgs: jstr(d, "build_args"), Platform: jstr(d, "platform"), Insecure: !reg.EnableTLS && strings.HasPrefix(reg.Address, "http://") || !reg.EnableTLS && !strings.HasPrefix(reg.Address, "https://")}, nil
 }
 
 func (s *Server) execFreestyle(ctx context.Context, tc *TaskCtx, jobName string, job map[string]any, logf logFn, raw func(string)) (map[string]any, error) {
@@ -377,6 +378,7 @@ type podJob struct {
 // dockerPlan 描述构建完成后的镜像构建与推送（通过 Pod 里的 dind 边车完成）。
 type dockerPlan struct {
 	Image, Host, User, Pass, WorkDir, DockerFile, BuildArgs string
+	Platform                                                string
 	Insecure                                                bool
 }
 
@@ -445,25 +447,33 @@ log "Script Execution ended."
 	if d := pj.Docker; d != nil {
 		args := ""
 		for _, f := range strings.Fields(d.BuildArgs) {
-			if strings.HasPrefix(f, "-") {
-				args += " " + shQuote(f)
-			} else {
-				args += " --build-arg " + shQuote(f)
+			if f == "--build-arg" {
+				continue
 			}
+			args += " --opt " + shQuote("build-arg:"+strings.TrimPrefix(f, "--build-arg="))
 		}
+		if d.Platform != "" {
+			args += " --opt " + shQuote("platform="+d.Platform)
+		}
+		insecure := ""
+		if d.Insecure {
+			insecure = ",registry.insecure=true"
+		}
+		dockerfile := path.Join(d.WorkDir, d.DockerFile)
 		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
-  export PATH=/zlite-tools:$PATH DOCKER_HOST=tcp://127.0.0.1:2375
-  log "Waiting for docker daemon."
-  for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 1; done
-  if ! docker info >/dev/null 2>&1; then log "docker daemon is not ready"; rc=1; else
-    log "Start docker build %[1]s."
-    if [ -n %[2]s ]; then echo %[3]s | docker login %[4]s -u %[2]s --password-stdin 2>&1 | sed 's/^/  /' || true; fi
-    ( cd %[5]s && docker build -f %[6]s -t %[1]s%[7]s . 2>&1 ) | sed 's/^/  /'; rc=${PIPESTATUS[0]}
-    if [ "$rc" -eq 0 ]; then log "Start docker push %[1]s."; docker push %[1]s 2>&1 | sed 's/^/  /'; rc=${PIPESTATUS[0]}; fi
-    [ "$rc" -eq 0 ] && log "Docker push ended." || log "docker build/push failed"
+  export PATH=/zlite-tools:$PATH DOCKER_CONFIG=/tmp/docker-config
+  BK="buildctl --addr tcp://127.0.0.1:1234"
+  log "Waiting for buildkitd."
+  for i in $(seq 1 60); do $BK debug workers >/dev/null 2>&1 && break; sleep 1; done
+  if ! $BK debug workers >/dev/null 2>&1; then log "buildkitd is not ready"; rc=1; else
+    if [ -n %[2]s ]; then mkdir -p "$DOCKER_CONFIG"; printf '{"auths":{%%s:{"auth":"%%s"}}}' %[4]s "$(printf %%s %[2]s:%[3]s | base64 -w0)" > "$DOCKER_CONFIG/config.json"; fi
+    log "Start image build %[1]s."
+    $BK build --frontend dockerfile.v0 --local context=%[5]s --local dockerfile=%[6]s --opt filename=%[7]s%[8]s \
+      --output type=image,name=%[1]s,push=true%[9]s 2>&1 | sed 's/^/  /'; rc=${PIPESTATUS[0]}
+    [ "$rc" -eq 0 ] && log "Image build and push ended." || log "image build/push failed"
   fi
 fi
-`, shQuote(d.Image), shQuote(d.User), shQuote(d.Pass), shQuote(d.Host), shQuote(d.WorkDir), shQuote(d.DockerFile), args)
+`, shQuote(d.Image), shQuote(d.User), shQuote(d.Pass), shQuote(`"`+d.Host+`"`), shQuote(d.WorkDir), shQuote(path.Dir(dockerfile)), shQuote(path.Base(dockerfile)), args, insecure)
 	}
 	if pj.CacheKey != "" && cachePut != "" {
 		fmt.Fprintf(&b, `if [ "$rc" -eq 0 ]; then
@@ -542,7 +552,7 @@ func (s *Server) runPodJob(ctx context.Context, tc *TaskCtx, pj *podJob, logf lo
 		},
 	}
 	if pj.Docker != nil {
-		addDind(&job.Spec.Template.Spec, s.Cfg.DindImage, pj.Docker)
+		addBuildkit(&job.Spec.Template.Spec, s.Cfg.BuildkitImage, pj.Docker)
 	}
 	if _, err := s.K.CS.BatchV1().Jobs(ns).Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create job: %w", err)
@@ -688,20 +698,15 @@ func (s *Server) streamPodLogs(ctx context.Context, ns, pod string, raw func(str
 	}
 }
 
-// addDind 给 Pod 加一个 dind 边车（原生 sidecar，主容器结束后自动退出）和把 docker 客户端拷出来的初始化容器。
-func addDind(p *corev1.PodSpec, image string, d *dockerPlan) {
+// addBuildkit 给 Pod 加一个 buildkitd 边车（原生 sidecar，主容器结束后自动退出），
+// 并用初始化容器把 buildctl 拷出来，这样构建镜像不需要 docker，也不需要在构建镜像里装任何东西。
+func addBuildkit(p *corev1.PodSpec, image string, d *dockerPlan) {
 	yes, always := true, corev1.ContainerRestartPolicyAlways
-	args := []string{}
-	if d.Insecure {
-		args = append(args, "--insecure-registry="+d.Host)
-	}
 	p.Volumes = append(p.Volumes, corev1.Volume{Name: "tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	p.InitContainers = append(p.InitContainers,
-		corev1.Container{Name: "docker-cli", Image: image, Command: []string{"sh", "-c", "cp /usr/local/bin/docker /zlite-tools/docker"},
+		corev1.Container{Name: "buildctl", Image: image, Command: []string{"sh", "-c", "cp /usr/bin/buildctl /zlite-tools/buildctl"},
 			VolumeMounts: []corev1.VolumeMount{{Name: "tools", MountPath: "/zlite-tools"}}},
-		corev1.Container{Name: "dind", Image: image, RestartPolicy: &always, Args: args,
-			Env:             []corev1.EnvVar{{Name: "DOCKER_TLS_CERTDIR", Value: ""}},
-			SecurityContext: &corev1.SecurityContext{Privileged: &yes},
-			Resources:       corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}}})
+		corev1.Container{Name: "buildkitd", Image: image, RestartPolicy: &always, Args: []string{"--addr", "tcp://127.0.0.1:1234"},
+			SecurityContext: &corev1.SecurityContext{Privileged: &yes}})
 	p.Containers[0].VolumeMounts = append(p.Containers[0].VolumeMounts, corev1.VolumeMount{Name: "tools", MountPath: "/zlite-tools"})
 }
