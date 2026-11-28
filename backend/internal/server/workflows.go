@@ -71,7 +71,7 @@ func deepCopy(w Workflow) Workflow {
 }
 
 // supportedJobTypes 是 zadig-lite 能执行的任务类型。
-var supportedJobTypes = map[string]bool{"zadig-build": true, "zadig-deploy": true, "freestyle": true}
+var supportedJobTypes = map[string]bool{"zadig-build": true, "zadig-deploy": true, "freestyle": true, "notification": true}
 
 var wfKeyRe = regexp.MustCompile(`^[a-z\d-]+$`)
 
@@ -140,7 +140,7 @@ func (s *Server) validateWorkflow(w Workflow, creating bool) error {
 			}
 			jobNames[jn] = true
 			if !supportedJobTypes[jt] {
-				return httpx.BadRequest("job %q: type %q is not supported by zadig-lite (supported: zadig-build, zadig-deploy, freestyle)", jn, jt)
+				return httpx.BadRequest("job %q: type %q is not supported by zadig-lite (supported: zadig-build, zadig-deploy, freestyle, notification)", jn, jt)
 			}
 			if err := s.validateJobSpec(w.project(), j); err != nil {
 				return err

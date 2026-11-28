@@ -259,7 +259,7 @@ export const useStartDebug = (p: string) =>
     api(`${ENVAPI}/kube/${v.env}/pods/${v.pod}/debugcontainer${iq(p, `&production=${v.production}&targetContainer=${encodeURIComponent(v.targetContainer)}`)}`, { method: "POST", json: {} }));
 
 /* ---------------- 工作流任务详情与日志 ---------------- */
-const ACTIVE = new Set(["created", "running", "queued", "waiting", "prepare", "pause", "blocked", "wait_approval"]);
+const ACTIVE = new Set(["created", "running", "queued", "waiting", "prepare", "pause", "blocked", "wait_approval", "waitforapprove"]);
 export const isActiveStatus = (s?: string) => ACTIVE.has((s ?? "").toLowerCase());
 
 export const useTaskDetail = (p: string, wf: string, id: number) =>
@@ -278,5 +278,25 @@ export function useCancelTask(p: string) {
   return useMutation({
     mutationFn: (v: { wf: string; id: number }) => api(`/workflows/custom/task?workflowKey=${encodeURIComponent(v.wf)}&taskId=${v.id}`, { method: "DELETE", json: {} }),
     onSuccess: (_d, v) => { qc.invalidateQueries({ queryKey: ["task", p, v.wf, v.id] }); qc.invalidateQueries({ queryKey: ["tasks", p, v.wf] }); },
+  });
+}
+
+/** 阶段审批（通过 / 拒绝） */
+export function useApproveStage(p: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { wf: string; id: number; stage: string; approve: boolean; comment?: string }) =>
+      api("/workflows/custom/task/approve", { method: "POST", json: { workflow_key: v.wf, task_id: v.id, stage_name: v.stage, approve: v.approve, comment: v.comment ?? "" } }),
+    onSuccess: (_d, v) => { qc.invalidateQueries({ queryKey: ["task", p, v.wf, v.id] }); },
+  });
+}
+
+/** 人工执行：放行处于暂停状态的阶段 */
+export function useManualExec(p: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { wf: string; id: number; stage: string }) =>
+      api(`/workflows/custom/${encodeURIComponent(v.wf)}/task/${v.id}/manual-exec${q(p)}`, { method: "POST", json: { stage_name: v.stage } }),
+    onSuccess: (_d, v) => { qc.invalidateQueries({ queryKey: ["task", p, v.wf, v.id] }); },
   });
 }

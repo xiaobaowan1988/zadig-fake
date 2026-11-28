@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Alert, Button, Card, Descriptions, Popconfirm, Space, Tag, Timeline, Typography, message } from "antd";
-import { isActiveStatus, useCancelTask, useTaskDetail } from "../api/hooks";
+import { isActiveStatus, useApproveStage, useCancelTask, useManualExec, useTaskDetail } from "../api/hooks";
 import type { JobTask } from "../api/types";
 import { duration, fmtTime } from "../lib/format";
 import { jobTypeLabel } from "../lib/jobTypes";
 import JobLogDrawer from "../components/JobLogDrawer";
 
-const COLOR: Record<string, string> = { passed: "green", failed: "red", timeout: "red", reject: "red", running: "blue", prepare: "blue", cancelled: "default", skipped: "default", created: "default", queued: "default", waiting: "orange", wait_approval: "orange" };
+const COLOR: Record<string, string> = { passed: "green", failed: "red", timeout: "red", reject: "red", running: "blue", prepare: "blue", cancelled: "default", skipped: "default", created: "default", queued: "default", waiting: "orange", wait_approval: "orange", waitforapprove: "orange", pause: "orange" };
 const DOT: Record<string, string> = { passed: "green", failed: "red", timeout: "red", running: "blue", cancelled: "gray" };
 
 /** 工作流任务详情：整体信息、各阶段与任务的状态和耗时、任务日志 */
@@ -16,6 +16,8 @@ export default function TaskDetail({ project }: { project: string }) {
   const taskId = Number(id);
   const { data, isLoading, error } = useTaskDetail(project, name, taskId);
   const cancel = useCancelTask(project);
+  const approve = useApproveStage(project);
+  const manual = useManualExec(project);
   const [log, setLog] = useState<JobTask | null>(null);
 
   if (error) return <Alert type="error" message={String(error)} />;
@@ -43,6 +45,15 @@ export default function TaskDetail({ project }: { project: string }) {
             <div>
               <Space><b>{s.name}</b><Tag color={COLOR[s.status] ?? "default"}>{s.status || "未开始"}</Tag>
                 <Typography.Text type="secondary">{s.start_time && s.end_time ? duration(s.end_time - s.start_time) : ""}</Typography.Text></Space>
+              {s.status === "waitforapprove" && <Space style={{ margin: "6px 0" }}>
+                <Typography.Text type="warning">等待审批</Typography.Text>
+                <Button size="small" type="primary" loading={approve.isPending} onClick={() => approve.mutate({ wf: name, id: taskId, stage: s.name, approve: true }, { onSuccess: () => message.success("已通过"), onError: (e) => message.error(String(e)) })}>通过</Button>
+                <Button size="small" danger loading={approve.isPending} onClick={() => approve.mutate({ wf: name, id: taskId, stage: s.name, approve: false }, { onSuccess: () => message.success("已拒绝"), onError: (e) => message.error(String(e)) })}>拒绝</Button>
+              </Space>}
+              {s.status === "pause" && <Space style={{ margin: "6px 0" }}>
+                <Typography.Text type="warning">该阶段需要手动执行</Typography.Text>
+                <Button size="small" type="primary" loading={manual.isPending} onClick={() => manual.mutate({ wf: name, id: taskId, stage: s.name }, { onSuccess: () => message.success("已继续执行"), onError: (e) => message.error(String(e)) })}>继续执行</Button>
+              </Space>}
               {s.error && <Alert type="error" message={s.error} style={{ margin: "6px 0" }} />}
               <div style={{ marginTop: 8 }}>
                 {s.jobs.map((j) => (

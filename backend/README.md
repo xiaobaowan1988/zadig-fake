@@ -25,14 +25,19 @@ S3_ENDPOINT=minio:9000 S3_AK=... S3_SK=... S3_BUCKET=zlite go run ./cmd/zlite
 
 ## 已实现
 环境：创建/删除(`isDelete`)/详情/变量/服务增删/YAML 导出/扩缩容/改镜像/Pod/重启/事件/ConfigMap·Secret·Ingress·PVC/睡眠唤醒(+定时)/调试容器/终端 WebSocket/Pod 日志/变更记录。
-工作流：CRUD/视图/运行预设/运行(参数+各 job 输入)/任务详情·列表/取消/重试/备注/日志；job 类型 `zadig-build`、`zadig-deploy`、`freestyle`；构建缓存走对象存储。
+工作流：CRUD/视图/运行预设/运行(参数+各 job 输入)/任务详情·列表/取消/重试/备注/日志。
+- job 类型：`zadig-build`、`zadig-deploy`（运行时指定镜像，或 `fromjob` 用上游构建产出的镜像）、`freestyle`、`notification`（企业微信/钉钉/飞书机器人/通用 webhook）
+- 构建：脚本在集群里的 Job 跑；缓存走对象存储（预签名 URL，镜像里只要 curl）；`docker_build_step` 通过 Pod 里的 dind 边车构建并推送到所选镜像仓库
+- 代码源：`/openapi/codehosts`（github/gitlab/gitee/gitea/通用 git，token 或用户名密码，通过环境变量注入，不进脚本）；仓库按 `codehost_name`+命名空间+仓库名解析，支持分支/Tag/Commit/PR（拉取 PR ref 并合并）
+- 阶段：并行/串行、人工执行（`manual_exec`，`/manual-exec`）、原生审批（`/task/approve`，需要人数、超时、拒绝）
+- 并发上限、取消、超时、重启后恢复
 
 ## 与真实 Zadig 的差异
 - 镜像仓库对所有项目可见；没有 license 限制
-- 没有代码源集成：构建里的仓库需要在 `repo_info` 里给 `address`（git URL）；不支持 PR 拉取
-- 构建不支持 docker build / 推送镜像步骤，所以 `fromjob` 部署需要上游产出镜像（暂不产出）；用运行时指定镜像部署
-- 不支持审批、通知、其它 job 类型、环境共享、自测
-
+- 审批只做原生审批（不接飞书/钉钉/企微审批）；通知只做 webhook 类（没有邮件、飞书应用）
+- 没有的 job 类型：测试、代码扫描、镜像分发、蓝绿/灰度、Helm、Jenkins、Apollo、Nacos、SQL、MSE、JIRA 等
+- 环境共享（依赖 Istio）和自测模式不支持，接口返回 400
+- 构建机只有 Kubernetes 一种，没有主机（VM）构建和 Windows 构建
 ## 验收
 `test/zadig-lite/`：`setup.sh` / `pipelines.sh` 造数据，`runflow.sh` 触发并等待，`e2e-lite.js` 前端走一遍。
-对 zadig-lite 跑通：env/internal 契约脚本、构建缓存 miss→hit、部署改镜像并滚动更新、取消（Pod 被清理）、前端触发并查看 passed 任务。
+对 zadig-lite 跑通：env/internal 契约脚本、构建缓存 miss→hit、部署改镜像并滚动更新、取消（Pod 被清理）、docker build+push 并把镜像传给部署、git 拉代码和合并 PR、手动执行与审批（通过/拒绝）、webhook 通知、前端触发并查看 passed 任务。

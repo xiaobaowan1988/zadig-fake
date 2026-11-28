@@ -169,7 +169,9 @@ func (s *Server) applyInputs(w Workflow, inputs []RunInput) error {
 		for _, j := range jobsOf(st) {
 			in, ok := byJob[jstr(j, "name")]
 			if !ok {
-				j["skipped"] = true
+				if jstr(j, "type") != "notification" { // 通知任务不需要运行时输入，照常执行
+					j["skipped"] = true
+				}
 				continue
 			}
 			used[in.JobName] = true
@@ -600,6 +602,8 @@ func (s *Server) runJob(ctx context.Context, tc *TaskCtx, si, ji int, job map[st
 		spec, err = s.execDeploy(ctx, tc, job, logLine)
 	case "zadig-build":
 		spec, err = s.execBuild(ctx, tc, name, job, logLine, raw)
+	case "notification":
+		spec, err = s.execNotification(ctx, tc, job, logLine)
 	case "freestyle":
 		spec, err = s.execFreestyle(ctx, tc, name, job, logLine, raw)
 	default:
